@@ -276,7 +276,7 @@ void audio_player_open(Player *p, SongData *song)
 void audio_player_play(Player *p, double start_seconds)
 {
     AudioStream *st = p->stream;
-    diag_step("play: inicio en %.1fs (volumen aplicado)", start_seconds);
+    diag_step("play: inicio en %.1fs, volumen=%.2f", start_seconds, p->volume);
     StopAudioStream(*st);
     long start_frame = (long)(start_seconds * p->song->sample_rate);
     if (start_frame < 0) start_frame = 0;
@@ -331,7 +331,10 @@ double audio_player_time(const Player *p)
 
 void audio_player_set_volume(Player *p, float vol)
 {
+    p->volume = vol;
     SetAudioStreamVolume(*(AudioStream *)p->stream, vol);
+    if (vol <= 0.001f)
+        diag_step("AVISO: volumen 0 configurado, no habra sonido (revisar ~/.config/musi/config.ini)");
 }
 
 void audio_player_close(Player *p)

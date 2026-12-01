@@ -35,6 +35,7 @@ int main(int argc, char **argv)
         InitAudioDevice();
         SetAudioStreamBufferSizeDefault(2048);
         AudioStream st = LoadAudioStream(44100, 16, 2);
+        SetAudioStreamVolume(st, 1.0f);
         PlayAudioStream(st);
         short buf[2048 * 2];
         double t0 = GetTime();
