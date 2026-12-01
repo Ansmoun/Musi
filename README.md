@@ -78,8 +78,14 @@ Sobre el sonido:
   (codigo 0 si el motor escribio audio, 3 si no).
 - Si no se oye nada, revisa `volume=` en `~/.config/musi/config.ini`; el log
   de arranque imprime el volumen configurado y avisa si es 0.
-- Si usas ALSA con un envoltorio de PulseAudio y no hay sonido, prueba a parar
-  el envoltorio (`pulseaudio -k`) para que miniaudio use ALSA directamente.
+- Para un diagnostico completo del sistema de sonido hay un script que prueba
+  el audio por tres caminos independientes (ALSA directo, PulseAudio/PipeWire
+  y el motor del juego) y guarda un informe listo para compartir:
+
+```bash
+sh tools/diag_audio.sh          # informe + 3 pruebas de tono
+sh tools/diag_audio.sh --fix    # ademas sube y des-silencia Master/PCM
+```
 
 ## Jugar
 
