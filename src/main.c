@@ -16,7 +16,7 @@ static void print_usage(const char *prog)
     printf("Uso: %s [carpeta_de_musica]\n\n", prog);
     printf("Juego de ritmo para Linux: analiza tu musica (M4A, MP3, FLAC, OGG, WAV...)\n");
     printf("y genera los pasos automaticamente.\n\n");
-    printf("Teclas de juego: D F J K (o flechas)\n");
+    printf("Modos de teclas: 3K = D F J, 4K = D F J K, 5K = D F ESPACIO J K (o flechas)\n");
     printf("Dependencia opcional: ffmpeg (necesario para M4A/MP3/FLAC/OGG)\n");
 }
 
@@ -91,6 +91,13 @@ int main(int argc, char **argv)
     if (argc > 1) {
         app_set_music_dir(&app, argv[1]);
         app.screen = SCR_BROWSER;
+    }
+    /* MUSI_SCREEN=titulo|browser|opciones: pantalla inicial (diagnostico) */
+    const char *fs = getenv("MUSI_SCREEN");
+    if (fs) {
+        if (!strcmp(fs, "titulo"))  app.screen = SCR_TITLE;
+        if (!strcmp(fs, "browser")) app.screen = SCR_BROWSER;
+        if (!strcmp(fs, "opciones")) app.screen = SCR_OPTIONS;
     }
     diag_step("tras app_init (pantalla titulo)");
 

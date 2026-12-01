@@ -19,15 +19,28 @@ instaladores.
   pasa por `ffmpeg` (incluye M4A/AAC, el motivo de este proyecto).
 - **4 dificultades** (EASY a EXPERT) generadas del mismo análisis: cambian la
   densidad de notas y el mínimo intervalo entre golpes.
+- **Modos de 3, 4 y 5 teclas** (3K: D F J, 4K: D F J K, 5K: D F ESPACIO J K,
+  con flechas como alternativa): el chart se genera y se cachea por modo,
+  y los récords se guardan por canción + dificultad + modo.
 - **Juicios** PERFECT / GREAT / GOOD / MISS, combo, puntuación sobre 1.000.000,
   precisión y rango SS–D.
-- **Pulido**: highway con glow, partículas y anillos al acertar, fondo que
-  pulsa con los graves de la canción, pausa, pantalla de resultados y
-  récords por canción+dificultad persistidos.
+- **Pulido**: highway a pantalla completa (las notas caen hasta los
+  receptores, junto al borde inferior), partículas y anillos al acertar,
+  fondo que pulsa con los graves de la canción, efectos de sonido CC0
+  (Kenney) en juicios y menús, pausa, pantalla de resultados y récords
+  persistidos. ESC siempre va atrás o abre la pausa; nunca cierra el juego.
+  Los menús se pueden usar con teclado o ratón.
 - **Caché de análisis**: cada canción/dificultad se analiza una sola vez
   (en `~/.cache/musi`), el siguiente intento arranca al instante.
 - **Offset de audio** calibrable en vivo y velocidad de scroll ajustable
   durante la partida.
+
+## Diagnostico rapido
+
+Variables de entorno para depurar sin tocar codigo:
+`MUSI_SCREEN=titulo|browser|opciones` (pantalla inicial), `MUSI_SHOT=/ruta.png`
+(captura a los 2 s), `MUSI_TONE=1` (tono de prueba del motor de audio) y
+`MUSI_NO_VSYNC=1`.
 
 ## Requisitos
 

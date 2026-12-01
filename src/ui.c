@@ -544,7 +544,10 @@ static void draw_results(App *app)
     char title[512];
     snprintf(title, sizeof(title), "%s", GetFileName(app->current_song));
     center_text(title, 60, 26, TEXT_SUB);
-    center_text(difficulty_name(app->config.difficulty), 92, 20, ACCENT);
+    char difline[96];
+    snprintf(difline, sizeof(difline), "%s  -  %s", difficulty_name(app->config.difficulty),
+             key_mode_name(app->config.key_mode));
+    center_text(difline, 92, 20, ACCENT);
 
     /* rank */
     int fs = 150;
