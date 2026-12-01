@@ -58,8 +58,21 @@ int main(int argc, char **argv)
     }
     diag_step("tras app_init (pantalla titulo)");
 
-    while (!WindowShouldClose() && app.screen != SCR_QUIT)
+    /* MUSI_SHOT=/ruta.png: captura el frame a los 2s (diagnostico visual). */
+    const char *shot = getenv("MUSI_SHOT");
+    bool shot_done = !shot;
+    double shot_at = GetTime() + 2.0;
+
+    while (!WindowShouldClose() && app.screen != SCR_QUIT) {
+        BeginDrawing();
         app_frame(&app);
+        EndDrawing();
+        if (!shot_done && GetTime() >= shot_at) {
+            TakeScreenshot(shot);
+            diag_step("captura guardada en %s", shot);
+            shot_done = true;
+        }
+    }
 
     diag_step("salida, liberando");
     app_shutdown(&app);
