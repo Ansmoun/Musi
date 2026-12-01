@@ -68,6 +68,19 @@ problemas de driver hay un interruptor en runtime:
 MUSI_NO_VSYNC=1 ./build/musi   # desactiva el hint de vsync
 ```
 
+Sobre el sonido:
+
+- El menu reproduce `music/demo.wav` (pista demo sin copyright) usando el
+  pipeline de audio propio de raylib. Si se oye en el menu pero no durante el
+  juego, el problema esta en la reproduccion del juego; si tampoco se oye en
+  el menu, es del backend de audio del sistema.
+- `MUSI_TONE=1 ./build/musi` reproduce un tono de 440 Hz durante 3 s y sale
+  (codigo 0 si el motor escribio audio, 3 si no).
+- Si no se oye nada, revisa `volume=` en `~/.config/musi/config.ini`; el log
+  de arranque imprime el volumen configurado y avisa si es 0.
+- Si usas ALSA con un envoltorio de PulseAudio y no hay sonido, prueba a parar
+  el envoltorio (`pulseaudio -k`) para que miniaudio use ALSA directamente.
+
 ## Jugar
 
 ```bash

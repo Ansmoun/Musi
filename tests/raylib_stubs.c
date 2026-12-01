@@ -13,6 +13,7 @@ void PauseAudioStream(AudioStream s) { (void)s; }
 void ResumeAudioStream(AudioStream s) { (void)s; }
 void UpdateAudioStream(AudioStream s, const void *d, int fc) { (void)s; (void)d; (void)fc; }
 bool IsAudioStreamProcessed(AudioStream s) { (void)s; return false; }
+bool IsAudioStreamValid(AudioStream s) { (void)s; return true; }
 void UnloadAudioStream(AudioStream s) { (void)s; }
 const char *GetFileName(const char *path) {
     const char *slash = strrchr(path, '/');

@@ -75,7 +75,8 @@ int main(int argc, char **argv)
 
     diag_step("antes InitAudioDevice");
     InitAudioDevice();
-    diag_step("tras InitAudioDevice");
+    SetMasterVolume(1.0f);
+    diag_step("tras InitAudioDevice (master=1.0)");
 
     SetTargetFPS(240);
     audio_player_init();

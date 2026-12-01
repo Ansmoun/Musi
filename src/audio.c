@@ -268,9 +268,13 @@ void audio_player_open(Player *p, SongData *song)
 {
     memset(p, 0, sizeof(*p));
     p->song = song;
+    p->volume = 0.8f;
     p->stream = malloc(sizeof(AudioStream));
     *(AudioStream *)p->stream = LoadAudioStream(44100, 16, 2);
-    SetAudioStreamVolume(*(AudioStream *)p->stream, 0.8f);
+    SetAudioStreamVolume(*(AudioStream *)p->stream, p->volume);
+    AudioStream *st = (AudioStream *)p->stream;
+    if (!IsAudioStreamValid(*st) || st->buffer == NULL)
+        diag_step("AVISO: LoadAudioStream devolvio un stream invalido");
 }
 
 void audio_player_play(Player *p, double start_seconds)

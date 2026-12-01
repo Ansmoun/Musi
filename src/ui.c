@@ -81,6 +81,55 @@ static void handle_dropped(App *app)
     UnloadDroppedFiles(files);
 }
 
+/* ------------------------------ menu music ------------------------------ */
+/* Usa LoadMusicStream (pipeline propio de raylib/miniaudio), no nuestro Player.
+ * Sirve ademas de prueba de aislamiento: si esto suena y el juego no, el fallo
+ * esta en la reproduccion del juego; si tampoco suena, es el backend. */
+static void menu_music_load(App *app)
+{
+    app->menu_music = NULL;
+    if (!FileExists("music/demo.wav")) {
+        diag_step("menu-music: music/demo.wav no encontrado, sin musica de fondo");
+        return;
+    }
+    Music *m = malloc(sizeof(Music));
+    *m = LoadMusicStream("music/demo.wav");
+    if (!IsMusicValid(*m)) {
+        diag_step("menu-music: no se pudo cargar music/demo.wav");
+        free(m);
+        return;
+    }
+    m->looping = true;
+    SetMusicVolume(*m, app->config.volume);
+    PlayMusicStream(*m);
+    app->menu_music = m;
+    app->menu_music_paused = false;
+    if (app->config.volume <= 0.001f)
+        diag_step("menu-music: AVISO volumen 0 en config, no se oira (subelo en opciones [O])");
+    diag_step("menu-music: demo.wav sonando, %.0fs, volumen=%.2f",
+              (double)m->frameCount / m->stream.sampleRate, app->config.volume);
+}
+
+static void menu_music_update(App *app)
+{
+    Music *m = app->menu_music;
+    if (!m) return;
+    bool quiet = app->screen == SCR_GAME || app->screen == SCR_ANALYZE || app->screen == SCR_QUIT;
+    if (quiet) {
+        if (!app->menu_music_paused) {
+            PauseMusicStream(*m);
+            app->menu_music_paused = true;
+        }
+        return;
+    }
+    if (app->menu_music_paused) {
+        ResumeMusicStream(*m);
+        app->menu_music_paused = false;
+    }
+    SetMusicVolume(*m, app->config.volume);
+    UpdateMusicStream(*m);
+}
+
 /* ------------------------------ init/shutdown ------------------------------ */
 
 void app_init(App *app)
@@ -88,11 +137,13 @@ void app_init(App *app)
     memset(app, 0, sizeof(*app));
     diag_step("app_init: config_load");
     config_load(&app->config);
-    diag_step("app_init: config (dir=%s)", app->config.music_dir);
+    diag_step("app_init: config (dir=%s, volumen=%.2f, offset=%dms)",
+              app->config.music_dir, app->config.volume, app->config.offset_ms);
     scores_init();
     diag_step("app_init: puntuaciones");
     load_music_dir(app);
     diag_step("app_init: %d canciones en %s", app->song_count, app->config.music_dir);
+    menu_music_load(app);
     app->screen = SCR_TITLE;
     app->title_time = 0;
 }
@@ -108,6 +159,13 @@ void app_shutdown(App *app)
     if (app->game) { game_free(app->game); app->game = NULL; }
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
     if (app->song_data) { song_data_free(app->song_data); app->song_data = NULL; }
+    if (app->menu_music) {
+        Music *m = app->menu_music;
+        StopMusicStream(*m);
+        UnloadMusicStream(*m);
+        free(m);
+        app->menu_music = NULL;
+    }
     free_songs(app);
     scores_shutdown();
     config_save(&app->config);
@@ -468,6 +526,8 @@ void app_frame(App *app)
         last_screen = (int)app->screen;
         diag_step("pantalla=%s", names[last_screen] ? names[last_screen] : "?");
     }
+
+    menu_music_update(app);
 
     switch (app->screen) {
     case SCR_TITLE:   draw_title(app); break;

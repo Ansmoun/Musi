@@ -39,6 +39,9 @@ typedef struct {
     bool       new_best;
     int        prev_best;
 
+    void     *menu_music;   /* Music (raylib), ruta de audio independiente del Player */
+    bool      menu_music_paused;
+
     float     title_time;
     float     error_hold;
 } App;
