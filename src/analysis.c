@@ -178,6 +178,18 @@ static Onsets *detect_onsets(const float *mono, int sample_rate, long frame_coun
         for (long n = 0; n < nframes; n++) flux[n] *= inv;
     }
 
+    /* q95 global: acota el umbral cuando la distribucion del flujo esta
+     * comprimida (cambios espectrales sostenidos), donde mediana*1.6+0.035
+     * supera casi todos los picos y deja un chart casi vacio */
+    float q95 = 1.0f;
+    float *sorted = malloc(sizeof(float) * nframes);
+    if (sorted) {
+        memcpy(sorted, flux, sizeof(float) * nframes);
+        qsort(sorted, nframes, sizeof(float), cmp_float);
+        q95 = sorted[(long)(nframes * 0.95f)];
+        free(sorted);
+    }
+
     /* normalize band energies (per-track scale) */
     float bmax = 1e-9f, mmax = 1e-9f, hmax = 1e-9f;
     for (long n = 0; n < nframes; n++) {
@@ -223,6 +235,8 @@ static Onsets *detect_onsets(const float *mono, int sample_rate, long frame_coun
         long lo = n - win_rad; if (lo < 0) lo = 0;
         long hi = n + win_rad; if (hi > nframes) hi = nframes;
         float thr = median_of(flux, lo, hi, scratch) * 1.6f + 0.035f;
+        float thr_cap = q95 * 0.85f + 0.02f;
+        if (thr_cap < thr) thr = thr_cap;
         if (flux[n] <= thr) continue;
         if (o->count == cap) {
             cap *= 2;

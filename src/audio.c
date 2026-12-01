@@ -298,16 +298,16 @@ void audio_player_update(Player *p)
     AudioStream *st = p->stream;
     while (IsAudioStreamProcessed(*st)) {
         long remaining = p->song->frame_count - p->cursor;
-        if (remaining <= 0) break;
+        if (remaining <= 0) {
+            /* todo alimentado y el ultimo bloque ya se consumio */
+            p->finished = true;
+            break;
+        }
         long chunk = remaining < FEED_FRAMES ? remaining : FEED_FRAMES;
         UpdateAudioStream(*st, p->song->samples + p->cursor * 2, (int)chunk);
         p->cursor += chunk;
         p->submitted += chunk;
         if (chunk < FEED_FRAMES) break;
-    }
-    if (p->cursor >= p->song->frame_count &&
-        p->submitted - STREAM_BUFFER_FRAMES >= p->song->frame_count) {
-        p->finished = true;
     }
 }
 
