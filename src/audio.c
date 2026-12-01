@@ -11,7 +11,9 @@
 #include <ctype.h>
 
 #define STREAM_BUFFER_FRAMES 2048
-#define FEED_FRAMES          8192
+/* cada UpdateAudioStream no puede exceder el buffer del stream:
+ * raylib rechaza la escritura completa y no entra audio */
+#define FEED_FRAMES          STREAM_BUFFER_FRAMES
 
 /* ------------------------------ WAV parsing ------------------------------ */
 
