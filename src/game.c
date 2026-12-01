@@ -436,10 +436,11 @@ static void draw_receptors(const GameState *g)
     int mode = g->cfg.key_mode;
     if (mode < 0 || mode > 2) mode = 1;
     float lw = lane_width(g->lanes);
+    float beat = pulse_at(g, g->song_time);
     for (int l = 0; l < g->lanes; l++) {
         float x = lane_center_x(l, g->lanes), y = receptor_y();
         float half = lw / 2.0f - 7.0f;
-        Rectangle rec = { x - half, y - 21, half * 2, 42 };
+        Rectangle rec = { x - half, y - 21 - beat * 2.0f, half * 2, 42 + beat * 4.0f };
         bool held = g->key_hold[l] > 0.0f;
         bool flash = g->lane_flash[l] > 0.0f;
         Color base = LANE_COLOR[l];
