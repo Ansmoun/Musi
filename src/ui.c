@@ -1,6 +1,7 @@
 /* ui.c - screens and app flow */
 #include "ui.h"
 #include <raylib.h>
+#include "compat.h"
 #include "text.h"
 
 #include <math.h>
@@ -118,8 +119,8 @@ static void draw_title(App *app)
     float pulse = 0.5f + 0.5f * sinf(app->title_time * 2.0f);
     Color glow = ACCENT;
     glow.a = (unsigned char)(40 + 40 * pulse);
-    DrawCircleGradient((Vector2){ w / 2.0f, h / 2.0f - 60 }, 300.0f, glow,
-                       (Color){ 16, 15, 24, 0 });
+    DRAW_CIRCLE_GRADIENT(w / 2, h / 2 - 60, 300.0f, glow,
+                         ((Color){ 16, 15, 24, 0 }));
 
     int fs = 110;
     const char *name = "MUSI";

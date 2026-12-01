@@ -1,6 +1,7 @@
 /* game.c - gameplay */
 #include "game.h"
 #include <raylib.h>
+#include "compat.h"
 #include "text.h"
 
 #include <math.h>
@@ -372,7 +373,7 @@ static void draw_background(const GameState *g)
     float w = (float)GetScreenWidth(), h = (float)GetScreenHeight();
     float rad = 240.0f + pulse * 180.0f;
     Color glow = { 90, 60, 160, (unsigned char)(36 + pulse * 50) };
-    DrawCircleGradient((Vector2){ w / 2, h / 2 }, rad, glow, (Color){ 16, 15, 24, 0 });
+    DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, ((Color){ 16, 15, 24, 0 }));
 
     for (int l = 0; l < 4; l++) {
         Rectangle r = highway_rect();

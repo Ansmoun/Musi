@@ -4,9 +4,13 @@ SRC     := $(wildcard src/*.c)
 OBJ     := $(patsubst src/%.c,build/%.o,$(SRC))
 BIN     := build/musi
 
+# Ruta a raylib:
+#   - instalada en el sistema: make
+#   - compilada en un directorio propio (sin instalar):
+#       make RAYLIB_INCLUDE=/ruta/raylib/src RAYLIB_LIB_PATH=/ruta/raylib/build/raylib/libraylib.so
 RAYLIB_INCLUDE ?= $(shell pkg-config --variable=includedir raylib 2>/dev/null)
-RAYLIB_CFLAGS := $(shell pkg-config --cflags raylib 2>/dev/null)
-RAYLIB_LIBS   := $(shell pkg-config --libs raylib 2>/dev/null)
+RAYLIB_CFLAGS  := $(shell pkg-config --cflags raylib 2>/dev/null)
+RAYLIB_LIBS    := $(shell pkg-config --libs raylib 2>/dev/null)
 ifeq ($(RAYLIB_LIBS),)
 RAYLIB_LIBS := -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
 endif
@@ -14,12 +18,23 @@ ifneq ($(RAYLIB_INCLUDE),)
 RAYLIB_CFLAGS += -I$(RAYLIB_INCLUDE)
 endif
 
+ifneq ($(RAYLIB_LIB_PATH),)
+ifeq ($(RAYLIB_INCLUDE),)
+RAYLIB_CFLAGS += -I$(dir $(RAYLIB_LIB_PATH))../../src
+RAYLIB_CFLAGS += -I$(dir $(RAYLIB_LIB_PATH))../../include
+else
+RAYLIB_CFLAGS += -I$(RAYLIB_INCLUDE)
+endif
+RAYLIB_LIBS := $(RAYLIB_LIB_PATH) -lGL -lm -lpthread -ldl -lrt -lX11
+RAYLIB_RPATH := -Wl,-rpath,$(dir $(RAYLIB_LIB_PATH))
+endif
+
 .PHONY: all clean test
 
 all: $(BIN)
 
 $(BIN): $(OBJ)
-	$(CC) $(CFLAGS) -o $@ $(OBJ) $(RAYLIB_LIBS)
+	$(CC) $(CFLAGS) -o $@ $(OBJ) $(RAYLIB_LIBS) $(RAYLIB_RPATH)
 
 build/%.o: src/%.c src/*.h
 	@mkdir -p build

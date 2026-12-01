@@ -44,13 +44,18 @@ make            # binario en build/musi
 make test       # tests de análisis, decodificación y persistencia
 ```
 
-Si raylib no está en tu distro, compílalo así:
+Si raylib no está instalada en el sistema y la compilaste en su propio directorio
+(por ejemplo `~/Descargas/raylib`), pasa la ruta a la librería con `RAYLIB_LIB_PATH`:
 
 ```bash
-git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib
-cd raylib/src && make PLATFORM=PLATFORM_DESKTOP
-sudo make install
+make RAYLIB_LIB_PATH=~/Descargas/raylib/build/raylib/libraylib.so
 ```
+
+El Makefile deduce de ahí las cabeceras (`../../src` respecto a la librería) y
+añade un `rpath` para que el binario encuentre la librería al ejecutar. Si las
+cabeceras están en otra parte, añade también `RAYLIB_INCLUDE=/ruta/raylib/src`.
+
+El código es compatible con raylib 5.5 y 6.x (ver `src/compat.h`).
 
 ## Jugar
 
