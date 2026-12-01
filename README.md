@@ -88,16 +88,17 @@ sh tools/diag_audio.sh --fix    # ademas sube y des-silencia Master/PCM
 ```
 - Si ALSA directo suena pero PulseAudio/PipeWire no (prueba 1 si, prueba 2
   no), el servidor de sonido esta roto y miniaudio le envia el audio sin que
-  se oiga. Solucion definitiva: fuerza a raylib a usar ALSA. El script parchea
-  tu copia de raylib (`MA_NO_PULSEAUDIO`) y la recompila:
+  se oiga. Como arreglo rapido, `pulseaudio -k` obliga a miniaudio a caer a
+  ALSA hasta que se reinicie el servidor.
+- Para aislar que camino exacto de la API de raylib falla hay una sonda sin
+  ventana que reproduce tonos paso a paso y pregunta si se oyeron (no toca
+  raylib). Acepta la ruta de un MP3 opcional para probar el camino de
+  streaming con mp3:
 
 ```bash
-sh tools/fix_raylib_no_pulse.sh /home/ansmoun/Descargas/raylib
+make probe
+./build/audio_probe /ruta/a/una/cancion.mp3
 ```
-
-  y despues recompila el juego (`make clean && make RAYLIB_LIB_PATH=...`).
-  Como arreglo rapido, `pulseaudio -k` tambien obliga a miniaudio a caer a
-  ALSA hasta que se reinicie el servidor.
 
 ## Jugar
 

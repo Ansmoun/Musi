@@ -44,6 +44,13 @@ test: build/test_analysis build/test_audio
 	./build/test_analysis
 	./build/test_audio
 
+probe: build/audio_probe
+	./build/audio_probe
+
+build/audio_probe: tools/audio_probe.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(RAYLIB_CFLAGS) -o $@ tools/audio_probe.c $(RAYLIB_LIBS) $(RAYLIB_RPATH)
+
 build/test_analysis: tests/test_analysis.c src/analysis.c src/analysis.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ tests/test_analysis.c src/analysis.c -lm
