@@ -29,13 +29,12 @@ int main(int argc, char **argv)
     srand((unsigned)time(NULL));
 
     diag_step("antes SetConfigFlags/InitWindow");
-    /* Variables de entorno para diagnosticar problemas de driver:
-     *   MUSI_NO_VSYNC=1 / MUSI_NO_MSAA=1 desactivan cada hint. */
+    /* Sin MSAA: el visual multisample rompe la creacion de ventana en
+     * varias GPU antiguas. Escapes de diagnostico en runtime:
+     *   MUSI_NO_VSYNC=1 desactiva el hint de vsync. */
     unsigned flags = 0;
     if (!getenv("MUSI_NO_VSYNC")) flags |= FLAG_VSYNC_HINT;
-    if (!getenv("MUSI_NO_MSAA"))  flags |= FLAG_MSAA_4X_HINT;
-    diag_step("flags=0x%x (vsync=%d msaa=%d)", flags,
-              (flags & FLAG_VSYNC_HINT) ? 1 : 0, (flags & FLAG_MSAA_4X_HINT) ? 1 : 0);
+    diag_step("flags=0x%x (vsync=%d)", flags, (flags & FLAG_VSYNC_HINT) ? 1 : 0);
     SetConfigFlags(flags);
     InitWindow(1280, 720, "Musi - tu musica, tu ritmo");
     diag_step("tras InitWindow");
