@@ -25,6 +25,14 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+/* Reloj monotono del sistema: el reloj de raylib se congela sin ventana. */
+static double now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
 static void msleep(int ms)
 {
     struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
@@ -53,8 +61,8 @@ static int ask(const char *name)
 
 static void play_seconds(double secs)
 {
-    double t0 = GetTime();
-    while (GetTime() - t0 < secs) msleep(5);
+    double t0 = now();
+    while (now() - t0 < secs) msleep(5);
 }
 
 static void step_sound(void)
@@ -72,8 +80,8 @@ static void step_music_wav(void)
     Music m = LoadMusicStream("tools/tone.wav");
     if (m.frameCount == 0) { printf("  (no cargo tools/tone.wav)\n"); return; }
     PlayMusicStream(m);
-    double t0 = GetTime();
-    while (GetTime() - t0 < 2.5) { UpdateMusicStream(m); msleep(5); }
+    double t0 = now();
+    while (now() - t0 < 2.5) { UpdateMusicStream(m); msleep(5); }
     StopMusicStream(m);
     UnloadMusicStream(m);
 }
@@ -84,8 +92,8 @@ static void step_music_wav_2048(void)
     Music m = LoadMusicStream("tools/tone.wav");
     if (m.frameCount == 0) { printf("  (no cargo tools/tone.wav)\n"); return; }
     PlayMusicStream(m);
-    double t0 = GetTime();
-    while (GetTime() - t0 < 2.5) { UpdateMusicStream(m); msleep(5); }
+    double t0 = now();
+    while (now() - t0 < 2.5) { UpdateMusicStream(m); msleep(5); }
     StopMusicStream(m);
     UnloadMusicStream(m);
     SetAudioStreamBufferSizeDefault(0);
@@ -98,8 +106,8 @@ static void step_rawstream(void)
     PlayAudioStream(st);
     short buf[2048 * 2];
     long fed = 0;
-    double t0 = GetTime();
-    while (GetTime() - t0 < 2.5) {
+    double t0 = now();
+    while (now() - t0 < 2.5) {
         if (IsAudioStreamProcessed(st)) {
             gen_tone(buf, 2048, fed);
             UpdateAudioStream(st, buf, 2048);
@@ -119,8 +127,8 @@ static void step_rawstream_2048(void)
     PlayAudioStream(st);
     short buf[2048 * 2];
     long fed = 0;
-    double t0 = GetTime();
-    while (GetTime() - t0 < 2.5) {
+    double t0 = now();
+    while (now() - t0 < 2.5) {
         if (IsAudioStreamProcessed(st)) {
             gen_tone(buf, 2048, fed);
             UpdateAudioStream(st, buf, 2048);
@@ -139,8 +147,8 @@ static void step_music_mp3(const char *path)
     if (m.frameCount == 0) { printf("  (no cargo %s)\n", path); return; }
     SetMusicVolume(m, 1.0f);
     PlayMusicStream(m);
-    double t0 = GetTime();
-    while (GetTime() - t0 < 2.5) { UpdateMusicStream(m); msleep(5); }
+    double t0 = now();
+    while (now() - t0 < 2.5) { UpdateMusicStream(m); msleep(5); }
     StopMusicStream(m);
     UnloadMusicStream(m);
 }
