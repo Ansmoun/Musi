@@ -10,6 +10,7 @@ typedef struct {
     int   scroll_speed;   /* 1..10 */
     float volume;         /* 0..1 */
     Difficulty difficulty;
+    int   key_mode;       /* 0 = 3K, 1 = 4K, 2 = 5K */
     char  music_dir[512];
 } Config;
 
@@ -26,8 +27,6 @@ void config_save(const Config *c);
 
 void scores_init(void);
 void scores_shutdown(void);
-const BestScore *scores_find(const char *path, Difficulty d);
-void scores_record(const char *path, Difficulty d, int score, float acc, int max_combo, int rank);
 
 /* List audio files (m4a, mp3, flac, ogg, wav, aac, opus, wma, aiff) in dir.
  * Caller frees each string and the array. */
@@ -35,7 +34,15 @@ char **list_songs(const char *dir, int *out_count);
 bool   is_audio_file(const char *name);
 
 /* Cache path for an analyzed song: <cache>/musi/<hash>.chart */
-char *chart_cache_path(const char *song_path, Difficulty d);
+char *chart_cache_path(const char *song_path, Difficulty d, int lanes);
+/* key modes: 0 = 3K, 1 = 4K, 2 = 5K */
+int   key_mode_lanes(int mode);
+const char *key_mode_name(int mode);
+const char *key_mode_keys(int mode);
+const BestScore *scores_find(const char *path, Difficulty d, int lanes);
+void scores_record(const char *path, Difficulty d, int lanes, int score, float acc,
+                   int max_combo, int rank);
+
 /* user dirs (allocated) */
 char *user_config_dir(void);
 char *user_cache_dir(void);

@@ -3,6 +3,7 @@
 #include <raylib.h>
 #include "compat.h"
 #include "text.h"
+#include "sfx.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -15,6 +16,7 @@
 #define MISS_AFTER  0.150f
 #define LEAD_IN     2.0f
 
+#define MAX_LANES     5
 #define MAX_PARTICLES 512
 #define MAX_RINGS     32
 
@@ -26,15 +28,34 @@ static const Color JUDG_COLOR[4]  = {
     { 255, 205, 110, 255 },
     { 255,  95, 110, 255 }
 };
-static const Color LANE_COLOR[4] = {
+static const Color LANE_COLOR[MAX_LANES] = {
     { 150, 110, 255, 255 },
     {  80, 200, 255, 255 },
+    { 255, 220, 130, 255 },
     { 255, 110, 190, 255 },
-    { 255, 180,  90, 255 }
+    { 130, 235, 160, 255 }
 };
-static const char *LANE_KEY_NAME[4] = { "D", "F", "J", "K" };
-static const int LANE_KEYS[4] = { KEY_D, KEY_F, KEY_J, KEY_K };
-static const int LANE_KEYS_ALT[4] = { KEY_LEFT, KEY_DOWN, KEY_UP, KEY_RIGHT };
+/* mapas de teclas por modo (indice = cfg->key_mode): 3K, 4K, 5K */
+static const int KEYMAP_PRIMARY[3][MAX_LANES] = {
+    { KEY_D, KEY_F, KEY_J, -1, -1 },
+    { KEY_D, KEY_F, KEY_J, KEY_K, -1 },
+    { KEY_D, KEY_F, KEY_SPACE, KEY_J, KEY_K },
+};
+static const int KEYMAP_ALT[3][MAX_LANES] = {
+    { KEY_LEFT, KEY_DOWN, KEY_RIGHT, -1, -1 },
+    { KEY_LEFT, KEY_DOWN, KEY_UP, KEY_RIGHT, -1 },
+    { KEY_LEFT, KEY_DOWN, -1, KEY_UP, KEY_RIGHT },
+};
+
+static const char *lane_key_label(int key)
+{
+    static char buf[2][8];
+    static int  rot = 0;
+    char *b = buf[rot++ % 2];
+    if (key == KEY_SPACE) { snprintf(b, 8, "ESP"); return b; }
+    if (key > 0 && key < 128) { b[0] = (char)key; b[1] = 0; return b; }
+    return "?";
+}
 
 typedef struct {
     Vector2 pos, vel;
@@ -70,8 +91,10 @@ struct GameState {
     int       combo, max_combo;
     int       counts[4];
 
-    float     lane_flash[4];
-    float     key_hold[4];
+    int       lanes;
+
+    float     lane_flash[MAX_LANES];
+    float     key_hold[MAX_LANES];
     float     judge_timer;
     Judgment  last_judg;
     float     combo_pop;
@@ -103,22 +126,24 @@ static Rectangle highway_rect(void)
 {
     float w = (float)GetScreenWidth();
     float h = (float)GetScreenHeight();
-    float road_w = w < 700.0f ? w * 0.92f : 520.0f;
-    return (Rectangle){ (w - road_w) / 2.0f, 64.0f, road_w, h - 210.0f };
+    float road_w = w < 700.0f ? w * 0.92f : 560.0f;
+    float top = 64.0f;
+    float bottom = h - 40.0f;
+    return (Rectangle){ (w - road_w) / 2.0f, top, road_w, bottom - top };
 }
 
-static float lane_width(void) { return highway_rect().width / 4.0f; }
+static float lane_width(int lanes) { return highway_rect().width / (float)lanes; }
 
 static float receptor_y(void)
 {
     Rectangle r = highway_rect();
-    return r.y + r.height - 46.0f;
+    return r.y + r.height - 34.0f;
 }
 
-static float lane_center_x(int lane)
+static float lane_center_x(int lane, int lanes)
 {
     Rectangle r = highway_rect();
-    return r.x + lane_width() * (lane + 0.5f);
+    return r.x + lane_width(lanes) * (lane + 0.5f);
 }
 
 static float note_y_for_time(const GameState *g, double note_time)
@@ -132,7 +157,7 @@ static float note_y_for_time(const GameState *g, double note_time)
 
 static void spawn_hit_fx(GameState *g, int lane, Color color)
 {
-    float x = lane_center_x(lane), y = receptor_y();
+    float x = lane_center_x(lane, g->lanes), y = receptor_y();
     for (int i = 0; i < 14 && g->particle_count < MAX_PARTICLES; i++) {
         Particle *p = &g->particles[g->particle_count++];
         float ang = ((float)(rand() % 360)) * DEG2RAD;
@@ -166,7 +191,7 @@ static void update_fx(GameState *g, float dt)
         if (g->rings[i].time <= 0)
             g->rings[i] = g->rings[--g->ring_count];
     }
-    for (int l = 0; l < 4; l++)
+    for (int l = 0; l < g->lanes; l++)
         if (g->lane_flash[l] > 0) g->lane_flash[l] -= dt * 3.0f;
     if (g->judge_timer > 0) g->judge_timer -= dt;
     if (g->combo_pop > 0) g->combo_pop -= dt * 3.0f;
@@ -191,6 +216,10 @@ static void apply_judgment(GameState *g, int note_idx, Judgment j)
     }
     g->last_judg = j;
     g->judge_timer = 0.8f;
+    sfx_play(j == JUDG_PERFECT ? SFX_PERFECT
+           : j == JUDG_GREAT   ? SFX_GREAT
+           : j == JUDG_GOOD    ? SFX_GOOD
+                                 : SFX_MISS, 0.55f);
     if (j != JUDG_MISS)
         g->lane_flash[g->chart->notes[note_idx].lane] = 1.0f;
 }
@@ -237,6 +266,7 @@ GameState *game_create(Chart *chart, SongData *song, const Config *cfg)
     g->chart = chart;
     g->song = song;
     g->cfg = *cfg;
+    g->lanes = key_mode_lanes(cfg->key_mode);
     g->note_judged = calloc((size_t)(chart->count > 0 ? chart->count : 1), 1);
     g->next_note = 0;
     g->travel_time = 1.35f - 0.09f * cfg->scroll_speed;
@@ -307,8 +337,10 @@ GameStatus game_update(GameState *g)
 
     if (g->paused) {
         int n = 3;
+        int prev_sel = g->pause_sel;
         if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) g->pause_sel = (g->pause_sel + n - 1) % n;
         if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) g->pause_sel = (g->pause_sel + 1) % n;
+        if (g->pause_sel != prev_sel) sfx_play(SFX_CLICK, 0.6f);
         if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
             switch (g->pause_sel) {
             case 0:
@@ -342,10 +374,14 @@ GameStatus game_update(GameState *g)
     }
 
     /* input */
-    for (int l = 0; l < 4; l++) {
-        if (IsKeyPressed(LANE_KEYS[l]) || IsKeyPressed(LANE_KEYS_ALT[l]))
+    int mode = g->cfg.key_mode;
+    if (mode < 0 || mode > 2) mode = 1;
+    for (int l = 0; l < g->lanes; l++) {
+        int k1 = KEYMAP_PRIMARY[mode][l];
+        int k2 = KEYMAP_ALT[mode][l];
+        if ((k1 > 0 && IsKeyPressed(k1)) || (k2 > 0 && IsKeyPressed(k2)))
             try_hit(g, l);
-        g->key_hold[l] = (IsKeyDown(LANE_KEYS[l]) || IsKeyDown(LANE_KEYS_ALT[l])) ? 1.0f : 0.0f;
+        g->key_hold[l] = ((k1 > 0 && IsKeyDown(k1)) || (k2 > 0 && IsKeyDown(k2))) ? 1.0f : 0.0f;
     }
     check_misses(g);
     update_fx(g, dt);
@@ -375,46 +411,49 @@ static void draw_background(const GameState *g)
     Color glow = { 90, 60, 160, (unsigned char)(36 + pulse * 50) };
     DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, ((Color){ 16, 15, 24, 0 }));
 
-    for (int l = 0; l < 4; l++) {
+    for (int l = 0; l < g->lanes; l++) {
         Rectangle r = highway_rect();
-        float x = lane_center_x(l);
+        float x = lane_center_x(l, g->lanes);
         Color c = LANE_COLOR[l];
         c.a = 8;
-        DrawRectangle(x - lane_width() / 2, r.y, lane_width(), r.height, c);
+        DrawRectangle(x - lane_width(g->lanes) / 2, r.y, lane_width(g->lanes), r.height, c);
     }
 }
 
-static void draw_highway(void)
+static void draw_highway(int lanes)
 {
     Rectangle r = highway_rect();
     DrawRectangleRec(r, (Color){ 10, 9, 16, 150 });
     DrawRectangleLinesEx(r, 2.0f, (Color){ 130, 120, 200, 60 });
-    for (int l = 1; l < 4; l++)
-        DrawLineEx((Vector2){ r.x + lane_width() * l, r.y },
-                   (Vector2){ r.x + lane_width() * l, r.y + r.height }, 1.0f,
+    for (int l = 1; l < lanes; l++)
+        DrawLineEx((Vector2){ r.x + lane_width(lanes) * l, r.y },
+                   (Vector2){ r.x + lane_width(lanes) * l, r.y + r.height }, 1.0f,
                    (Color){ 130, 120, 200, 35 });
 }
 
 static void draw_receptors(const GameState *g)
 {
-    float lw = lane_width();
-    for (int l = 0; l < 4; l++) {
-        float x = lane_center_x(l), y = receptor_y();
-        float half = lw / 2.0f - 8.0f;
-        Rectangle rec = { x - half, y - 18, half * 2, 36 };
+    int mode = g->cfg.key_mode;
+    if (mode < 0 || mode > 2) mode = 1;
+    float lw = lane_width(g->lanes);
+    for (int l = 0; l < g->lanes; l++) {
+        float x = lane_center_x(l, g->lanes), y = receptor_y();
+        float half = lw / 2.0f - 7.0f;
+        Rectangle rec = { x - half, y - 21, half * 2, 42 };
         bool held = g->key_hold[l] > 0.0f;
         bool flash = g->lane_flash[l] > 0.0f;
         Color base = LANE_COLOR[l];
         Color fill = base;
-        fill.a = held || flash ? 130 : 38;
+        fill.a = held || flash ? 150 : 38;
         DrawRectangleRounded(rec, 0.6f, 8, fill);
         if (held || flash)
-            DrawRectangleRoundedLinesEx(rec, 0.6f, 8, 2.0f, base);
+            DrawRectangleRoundedLinesEx(rec, 0.6f, 8, 2.5f, base);
+        const char *label = lane_key_label(KEYMAP_PRIMARY[mode][l]);
         int fs = 18;
-        int tw = text_measure(LANE_KEY_NAME[l], fs);
+        int tw = text_measure(label, fs);
         Color tc = base;
         tc.a = held || flash ? 230 : 120;
-        text_draw(LANE_KEY_NAME[l], (int)(x - tw / 2), (int)(y - fs / 2), fs, tc);
+        text_draw(label, (int)(x - tw / 2), (int)(y - fs / 2), fs, tc);
 
         for (int i = 0; i < g->ring_count; i++) {
             if (g->rings[i].lane != l) continue;
@@ -430,19 +469,20 @@ static void draw_receptors(const GameState *g)
 static void draw_notes(const GameState *g)
 {
     Rectangle r = highway_rect();
-    float lw = lane_width();
+    float lw = lane_width(g->lanes);
     for (int i = g->next_note; i < g->chart->count; i++) {
         const ChartNote *n = &g->chart->notes[i];
         if (n->time - g->song_time > g->travel_time + 0.2) break;
         if (g->note_judged[i]) continue;
         float y = note_y_for_time(g, n->time);
         if (y < r.y - 30) continue;
-        float x = lane_center_x(n->lane);
-        float half = lw / 2.0f - 10.0f;
-        Rectangle rec = { x - half, y - 11, half * 2, 22 };
-        Color c = LANE_COLOR[n->lane];
+        int lane = n->lane % g->lanes;
+        float x = lane_center_x(lane, g->lanes);
+        float half = lw / 2.0f - 9.0f;
+        Rectangle rec = { x - half, y - 12, half * 2, 24 };
+        Color c = LANE_COLOR[lane];
         DrawRectangleRounded(rec, 0.75f, 8, c);
-        Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 5 };
+        Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 6 };
         Color top = c;
         top.r = (unsigned char)(255 - (255 - top.r) * 0.4f);
         top.g = (unsigned char)(255 - (255 - top.g) * 0.4f);
@@ -485,7 +525,8 @@ static void draw_hud(const GameState *g)
     text_draw(buf, w - 20 - text_measure(buf, 18), 56, 18, (Color){ 200, 200, 220, 200 });
 
     /* song title-ish + difficulty + live offset hint */
-    snprintf(buf, sizeof(buf), "%s  |  speed %d  |  offset %+d ms", difficulty_name(g->cfg.difficulty),
+    snprintf(buf, sizeof(buf), "%s  |  %s  |  speed %d  |  offset %+d ms",
+             difficulty_name(g->cfg.difficulty), key_mode_keys(g->cfg.key_mode),
              g->cfg.scroll_speed, g->cfg.offset_ms);
     text_draw(buf, 20, 24, 16, (Color){ 190, 185, 215, 170 });
 
@@ -529,7 +570,7 @@ static void draw_game(GameState *g, float dt)
 {
     (void)dt;
     draw_background(g);
-    draw_highway();
+    draw_highway(g->lanes);
     draw_notes(g);
     draw_receptors(g);
     draw_fx(g);

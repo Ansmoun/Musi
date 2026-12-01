@@ -100,6 +100,7 @@ void config_load(Config *c)
     c->scroll_speed = 5;
     c->volume = 0.8f;
     c->difficulty = DIFF_NORMAL;
+    c->key_mode = 1;
     snprintf(c->music_dir, sizeof(c->music_dir), "music");
 
     char *dir = user_config_dir();
@@ -122,6 +123,7 @@ void config_load(Config *c)
         else if (!strcmp(key, "scroll_speed"))  c->scroll_speed = atoi(val);
         else if (!strcmp(key, "volume"))        c->volume = (float)atof(val);
         else if (!strcmp(key, "difficulty"))    c->difficulty = atoi(val);
+        else if (!strcmp(key, "key_mode"))      c->key_mode = atoi(val);
         else if (!strcmp(key, "music_dir"))     snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
     }
     fclose(f);
@@ -130,6 +132,28 @@ void config_load(Config *c)
     if (c->volume < 0.0f) c->volume = 0.0f;
     if (c->volume > 1.0f) c->volume = 1.0f;
     if (c->difficulty < 0 || c->difficulty >= DIFF_COUNT) c->difficulty = DIFF_NORMAL;
+    if (c->key_mode < 0 || c->key_mode > 2) c->key_mode = 1;
+}
+
+int key_mode_lanes(int mode)
+{
+    if (mode == 0) return 3;
+    if (mode == 2) return 5;
+    return 4;
+}
+
+const char *key_mode_name(int mode)
+{
+    if (mode == 0) return "3 teclas";
+    if (mode == 2) return "5 teclas";
+    return "4 teclas";
+}
+
+const char *key_mode_keys(int mode)
+{
+    if (mode == 0) return "D F J";
+    if (mode == 2) return "D F [ESPACIO] J K";
+    return "D F J K";
 }
 
 void config_save(const Config *c)
@@ -144,6 +168,7 @@ void config_save(const Config *c)
     fprintf(f, "scroll_speed=%d\n", c->scroll_speed);
     fprintf(f, "volume=%g\n", c->volume);
     fprintf(f, "difficulty=%d\n", (int)c->difficulty);
+    fprintf(f, "key_mode=%d\n", c->key_mode);
     fprintf(f, "music_dir=%s\n", c->music_dir);
     fclose(f);
     free(dir);
@@ -166,22 +191,27 @@ void scores_init(void)
     char line[2048];
     while (fgets(line, sizeof(line), f)) {
         char *nl = strchr(line, '\n'); if (nl) *nl = 0;
-        char *p1 = strchr(line, '|'); if (!p1) continue;
-        char *p2 = strchr(p1 + 1, '|'); if (!p2) continue;
-        char *p3 = strchr(p2 + 1, '|'); if (!p3) continue;
-        char *p4 = strchr(p3 + 1, '|'); if (!p4) continue;
-        char *p5 = strchr(p4 + 1, '|'); if (!p5) continue;
+        /* la clave puede contener '|'; los 4 ultimos campos son
+         * score|accuracy|combo|rank, asi que se parsean desde el final */
+        char *f_rank = strrchr(line, '|'); if (!f_rank) continue;
+        char *f_combo = NULL, *f_acc = NULL, *f_score = NULL;
+        *f_rank = 0;
+        f_combo = strrchr(line, '|'); if (!f_combo) { *f_rank = '|'; continue; }
+        *f_combo = 0;
+        f_acc = strrchr(line, '|'); if (!f_acc) { *f_combo = '|'; *f_rank = '|'; continue; }
+        *f_acc = 0;
+        f_score = strrchr(line, '|'); if (!f_score || f_score == line) { *f_acc = '|'; *f_combo = '|'; *f_rank = '|'; continue; }
+        *f_score = 0;
         if (g_score_count == g_score_cap) {
             g_score_cap = g_score_cap ? g_score_cap * 2 : 64;
             g_scores = realloc(g_scores, sizeof(BestScore) * g_score_cap);
         }
         BestScore *b = &g_scores[g_score_count++];
-        *p1 = *p2 = *p3 = *p4 = *p5 = 0;
-        snprintf(b->key, sizeof(b->key), "%.1000s|%s", line, p1 + 1);
-        b->score = atoi(p2 + 1);
-        b->accuracy = (float)atof(p3 + 1);
-        b->max_combo = atoi(p4 + 1);
-        b->rank = atoi(p5 + 1);
+        snprintf(b->key, sizeof(b->key), "%s", line);
+        b->score = atoi(f_score + 1);
+        b->accuracy = (float)atof(f_acc + 1);
+        b->max_combo = atoi(f_combo + 1);
+        b->rank = atoi(f_rank + 1);
     }
     fclose(f);
 }
@@ -193,18 +223,19 @@ void scores_shutdown(void)
     g_score_count = g_score_cap = 0;
 }
 
-const BestScore *scores_find(const char *path, Difficulty d)
+const BestScore *scores_find(const char *path, Difficulty d, int lanes)
 {
     char key[1024];
-    snprintf(key, sizeof(key), "%s|%d", path, (int)d);
+    snprintf(key, sizeof(key), "%s|%d|%d", path, (int)d, lanes);
     for (int i = 0; i < g_score_count; i++)
         if (!strcmp(g_scores[i].key, key)) return &g_scores[i];
     return NULL;
 }
 
-void scores_record(const char *path, Difficulty d, int score, float acc, int max_combo, int rank)
+void scores_record(const char *path, Difficulty d, int lanes, int score, float acc,
+                   int max_combo, int rank)
 {
-    BestScore *b = (BestScore *)scores_find(path, d);
+    BestScore *b = (BestScore *)scores_find(path, d, lanes);
     if (b) {
         if (score <= b->score) return;
         b->score = score;
@@ -217,7 +248,7 @@ void scores_record(const char *path, Difficulty d, int score, float acc, int max
             g_scores = realloc(g_scores, sizeof(BestScore) * g_score_cap);
         }
         b = &g_scores[g_score_count++];
-        snprintf(b->key, sizeof(b->key), "%s|%d", path, (int)d);
+        snprintf(b->key, sizeof(b->key), "%s|%d|%d", path, (int)d, lanes);
         b->score = score;
         b->accuracy = acc;
         b->max_combo = max_combo;
@@ -281,13 +312,13 @@ char **list_songs(const char *dir, int *out_count)
     return list;
 }
 
-char *chart_cache_path(const char *song_path, Difficulty d)
+char *chart_cache_path(const char *song_path, Difficulty d, int lanes)
 {
     char key[2048];
     struct stat st;
     unsigned long long sz = 0;
     if (stat(song_path, &st) == 0) sz = (unsigned long long)st.st_size;
-    snprintf(key, sizeof(key), "%s|%llu|%d", song_path, sz, (int)d);
+    snprintf(key, sizeof(key), "%s|%llu|%d|%d", song_path, sz, (int)d, lanes);
     char *cache = user_cache_dir();
     if (!cache) return NULL;
     char *out = malloc(1024);

@@ -14,7 +14,7 @@ typedef enum {
 
 typedef struct {
     float time;      /* seconds from song start */
-    int   lane;      /* 0..3 */
+    int   lane;      /* 0..lanes-1 (3, 4 or 5 lanes) */
     float strength;  /* onset salience 0..1 */
 } ChartNote;
 
@@ -29,7 +29,8 @@ typedef struct {
     float      pulse_rate;    /* samples per second of the envelope */
 } Chart;
 
-Chart *analysis_generate(const float *mono, int sample_rate, long frame_count, Difficulty diff);
+Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
+                         Difficulty diff, int lanes);
 void   chart_free(Chart *c);
 
 /* Cache (so reopening a song is instant). */

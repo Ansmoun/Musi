@@ -1,6 +1,7 @@
 /* main.c - Musi: juega tu propia musica */
 #include "ui.h"
 #include "text.h"
+#include "sfx.h"
 #include "diag.h"
 #include <raylib.h>
 
@@ -68,6 +69,8 @@ int main(int argc, char **argv)
     diag_step("flags=0x%x (vsync=%d)", flags, (flags & FLAG_VSYNC_HINT) ? 1 : 0);
     SetConfigFlags(flags);
     InitWindow(1280, 720, "Musi - tu musica, tu ritmo");
+    /* ESC lo gestiona cada pantalla (atras/pausa); nunca cierra el programa */
+    SetExitKey(KEY_NULL);
     diag_step("tras InitWindow");
 
     text_init();
@@ -80,6 +83,7 @@ int main(int argc, char **argv)
 
     SetTargetFPS(240);
     audio_player_init();
+    sfx_init();
     diag_step("tras audio_player_init");
 
     App app;
@@ -108,6 +112,7 @@ int main(int argc, char **argv)
 
     diag_step("salida, liberando");
     app_shutdown(&app);
+    sfx_shutdown();
     CloseAudioDevice();
     CloseWindow();
     diag_shutdown();

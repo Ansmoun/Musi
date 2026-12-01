@@ -13,7 +13,7 @@
 #define FFT_SIZE 1024
 #define HOP      256
 #define BINS     (FFT_SIZE / 2)
-#define MAX_LANES 4
+#define MAX_LANES 5
 
 /* difficulty tuning */
 static const float DIFF_MIN_GAP[DIFF_COUNT]  = { 0.26f, 0.17f, 0.115f, 0.085f };
@@ -337,27 +337,38 @@ static void estimate_phase(const Onsets *o, float beat_len, float *out_phase, fl
     *out_grid = beat_len / 4.0f; /* snapping grid: 16ths */
 }
 
-static void assign_lanes(Onsets *o)
+static void assign_lanes(Onsets *o, int lanes)
 {
+    if (lanes < 1) lanes = 1;
+    if (lanes > MAX_LANES) lanes = MAX_LANES;
     int prev_lane = -1;
     int alt = 0;
     for (int i = 0; i < o->count; i++) {
         float b = o->bass[i], m = o->mid[i], h = o->high[i];
-        int lo, hi;
-        if (b >= m && b >= h)      { lo = 0; hi = 1; }
-        else if (m >= b && m >= h) { lo = 1; hi = 2; }
-        else                       { lo = 2; hi = 3; }
+        /* spectral band -> position 0..1 across the highway */
+        float p;
+        if (b >= m && b >= h)      p = 0.12f;
+        else if (m >= b && m >= h) p = 0.50f;
+        else                       p = 0.88f;
+        int lo = (int)(p * (lanes - 1));
+        if (lo < 0) lo = 0;
+        if (lo > lanes - 1) lo = lanes - 1;
+        int hi = lo + 1 < lanes ? lo + 1 : lo - 1;
+        if (hi < 0) hi = lo;
         int lane = (alt = !alt) ? lo : hi;
         if (lane == prev_lane) lane = (lane == lo) ? hi : lo;
-        if (lane == prev_lane) lane = (lane + 1) % MAX_LANES; /* safety */
+        if (lane == prev_lane) lane = (lane + 1) % lanes; /* safety */
         o->lane[i] = lane;
         prev_lane = lane;
     }
 }
 
-Chart *analysis_generate(const float *mono, int sample_rate, long frame_count, Difficulty diff)
+Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
+                         Difficulty diff, int lanes)
 {
     if (!mono || frame_count < sample_rate / 2) return NULL;
+    if (lanes < 1) lanes = 1;
+    if (lanes > MAX_LANES) lanes = MAX_LANES;
 
     float *pulse = NULL; int pulse_count = 0;
     Onsets *o = detect_onsets(mono, sample_rate, frame_count, &pulse, &pulse_count);
@@ -383,7 +394,7 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count, D
     free(sorted);
 
     float min_gap = DIFF_MIN_GAP[diff];
-    assign_lanes(o);
+    assign_lanes(o, lanes);
 
     Chart *c = calloc(1, sizeof(Chart));
     c->notes = malloc(sizeof(ChartNote) * (o->count > 0 ? o->count : 1));
@@ -391,13 +402,13 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count, D
     int last_lane = -1;
     for (int i = 0; i < o->count; i++) {
         if (o->strength[i] < keep_thr) continue;
-        if (o->time[i] - last_time < min_gap && o->frame[i] == last_lane) continue;
+        if (o->time[i] - last_time < min_gap && o->lane[i] == last_lane) continue;
         if (o->time[i] - last_time < min_gap * 0.55f) continue;
         c->notes[c->count].time = o->time[i];
         c->notes[c->count].lane = o->lane[i];
         c->notes[c->count].strength = o->strength[i];
         last_time = o->time[i];
-        last_lane = o->frame[i];
+        last_lane = o->lane[i];
         c->count++;
     }
     c->bpm = bpm;

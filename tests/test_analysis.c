@@ -57,7 +57,7 @@ static int nearest_expected_error(const Chart *c, double *max_err, double *mean_
         double err = fabs(t - (0.2 + k * 0.25));
         *mean_err += err;
         if (err > *max_err) *max_err = err;
-        if (c->notes[i].lane < 0 || c->notes[i].lane > 3) return 0;
+        if (c->notes[i].lane < 0 || c->notes[i].lane > 4) return 0;
     }
     if (c->count) *mean_err /= c->count;
     return 1;
@@ -75,7 +75,7 @@ int main(void)
     for (int d = DIFF_EASY; d < DIFF_COUNT; d++) {
         char label[64];
         snprintf(label, sizeof(label), "%s: chart generated", difficulty_name((Difficulty)d));
-        Chart *c = analysis_generate(mono, SR, frames, (Difficulty)d);
+        Chart *c = analysis_generate(mono, SR, frames, (Difficulty)d, 4);
         CHECK(c != NULL, label);
         if (!c) continue;
 
@@ -87,14 +87,14 @@ int main(void)
         CHECK(c->bpm >= 112.0f && c->bpm <= 128.0f, label);
 
         double max_err = 0, mean_err = 0;
-        CHECK(nearest_expected_error(c, &max_err, &mean_err), "lanes in range 0..3");
+        CHECK(nearest_expected_error(c, &max_err, &mean_err), "lanes in range 0..4");
         snprintf(label, sizeof(label), "%s: grid snap mean error < 35 ms (got %.1f ms)",
                  difficulty_name((Difficulty)d), mean_err * 1000);
         CHECK(mean_err < 0.035, label);
 
         /* density ordering: easy <= normal <= hard <= expert */
         if (d > DIFF_EASY) {
-            Chart *prev = analysis_generate(mono, SR, frames, (Difficulty)(d - 1));
+            Chart *prev = analysis_generate(mono, SR, frames, (Difficulty)(d - 1), 4);
             if (prev) {
                 snprintf(label, sizeof(label), "%s >= %s density", difficulty_name((Difficulty)d),
                          difficulty_name((Difficulty)(d - 1)));
@@ -125,7 +125,7 @@ int main(void)
 
     /* silence should not crash and should give an empty chart */
     float *silence = calloc((size_t)SR * 10, sizeof(float));
-    Chart *c = analysis_generate(silence, SR, SR * 10, DIFF_NORMAL);
+    Chart *c = analysis_generate(silence, SR, SR * 10, DIFF_NORMAL, 4);
     CHECK(c == NULL || c->count == 0, "silence handled");
     if (c) chart_free(c);
     free(silence);

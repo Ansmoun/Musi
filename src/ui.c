@@ -3,6 +3,7 @@
 #include <raylib.h>
 #include "compat.h"
 #include "text.h"
+#include "sfx.h"
 #include "diag.h"
 
 #include <math.h>
@@ -213,12 +214,12 @@ static void draw_browser(App *app)
     ClearBackground((Color){ 16, 15, 24, 255 });
     int w = GetScreenWidth(), h = GetScreenHeight();
 
-    if (IsKeyPressed(KEY_ESCAPE)) app->screen = SCR_TITLE;
-    if (IsKeyPressed(KEY_O)) app->screen = SCR_OPTIONS;
-    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT))
-        app->config.difficulty = (app->config.difficulty +
-                                 (IsKeyPressed(KEY_RIGHT) ? 1 : DIFF_COUNT - 1)) % DIFF_COUNT;
-    if (IsKeyPressed(KEY_R)) load_music_dir(app);
+    int prev_sel = app->song_sel;
+    int prev_diff = (int)app->config.difficulty;
+
+    if (IsKeyPressed(KEY_ESCAPE)) { sfx_play(SFX_BACK, 0.8f); app->screen = SCR_TITLE; }
+    if (IsKeyPressed(KEY_O)) { sfx_play(SFX_CONFIRM, 0.7f); app->screen = SCR_OPTIONS; }
+    if (IsKeyPressed(KEY_R)) { sfx_play(SFX_CLICK, 0.7f); load_music_dir(app); }
 
     int visible = (h - 190) / 34;
     if (visible < 1) visible = 1;
@@ -230,13 +231,44 @@ static void draw_browser(App *app)
         if (IsKeyPressed(KEY_PAGE_UP)) app->song_sel -= visible;
         if (app->song_sel < 0) app->song_sel = 0;
         if (app->song_sel >= n) app->song_sel = n - 1;
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) start_analysis(app);
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) { sfx_play(SFX_CONFIRM, 0.9f); start_analysis(app); }
         if (IsFileDropped()) handle_dropped(app);
         float wheel = GetMouseWheelMove();
         app->song_sel -= (int)wheel;
         if (app->song_sel < 0) app->song_sel = 0;
         if (app->song_sel >= n) app->song_sel = n - 1;
     } else if (IsFileDropped()) handle_dropped(app);
+
+    /* raton: flechas de dificultad y filas de canciones */
+    Vector2 m = GetMousePosition();
+    Rectangle da = { (float)w / 2 - 250, 70, 40, 30 };
+    Rectangle db = { (float)w / 2 + 210, 70, 40, 30 };
+    if (CheckCollisionPointRec(m, da) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) app->config.difficulty--;
+    if (CheckCollisionPointRec(m, db) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) app->config.difficulty++;
+    if (app->config.difficulty < 0) app->config.difficulty = DIFF_COUNT - 1;
+    if (app->config.difficulty >= DIFF_COUNT) app->config.difficulty = 0;
+    if (n > 0) {
+        int first0 = 0;
+        if (n > visible) {
+            first0 = app->song_sel - visible / 2;
+            if (first0 > n - visible) first0 = n - visible;
+            if (first0 < 0) first0 = 0;
+        }
+        int yy = 130;
+        for (int i = first0; i < n && i < first0 + visible; i++, yy += 34) {
+            Rectangle row = { 60, (float)yy - 7, (float)w - 120, 30 };
+            if (!CheckCollisionPointRec(m, row)) continue;
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (i == app->song_sel) { sfx_play(SFX_CONFIRM, 0.9f); start_analysis(app); }
+                else app->song_sel = i;
+            }
+        }
+    }
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT))
+        app->config.difficulty = (app->config.difficulty +
+                                 (IsKeyPressed(KEY_RIGHT) ? 1 : DIFF_COUNT - 1)) % DIFF_COUNT;
+    if (app->song_sel != prev_sel || (int)app->config.difficulty != prev_diff)
+        sfx_play(SFX_CLICK, 0.5f);
 
     /* keep selection visible */
     int first = 0;
@@ -247,10 +279,19 @@ static void draw_browser(App *app)
     }
 
     center_text("Elige una cancion", 34, 30, TEXT_MAIN);
-    char difbuf[64];
-    snprintf(difbuf, sizeof(difbuf), "<<  %s  >>", difficulty_name(app->config.difficulty));
-    int dw = text_measure(difbuf, 22);
-    text_draw(difbuf, w / 2 - dw / 2, 74, 22, ACCENT);
+    {
+        const char *dn = difficulty_name(app->config.difficulty);
+        int dnw = text_measure(dn, 22);
+        int cx = w / 2;
+        Vector2 m2 = GetMousePosition();
+        Rectangle da2 = { (float)cx - 250, 70, 40, 30 };
+        Rectangle db2 = { (float)cx + 210, 70, 40, 30 };
+        Color ca = CheckCollisionPointRec(m2, da2) ? ACCENT : ACCENT_DIM;
+        Color cb = CheckCollisionPointRec(m2, db2) ? ACCENT : ACCENT_DIM;
+        text_draw("<<", (int)(cx - dnw / 2 - 62), 74, 22, ca);
+        text_draw(dn, cx - dnw / 2, 74, 22, ACCENT);
+        text_draw(">>", (int)(cx + dnw / 2 + 28), 74, 22, cb);
+    }
 
     if (n == 0) {
         center_text("No hay canciones aqui.", h / 2 - 30, 22, TEXT_SUB);
@@ -265,7 +306,8 @@ static void draw_browser(App *app)
     for (int i = first; i < n && i < first + visible; i++, y += 34) {
         bool sel = i == app->song_sel;
         if (sel) DrawRectangle(60, y - 7, w - 120, 30, (Color){ 150, 110, 255, 36 });
-        const BestScore *best = scores_find(app->songs[i], app->config.difficulty);
+        const BestScore *best = scores_find(app->songs[i], app->config.difficulty,
+                                        key_mode_lanes(app->config.key_mode));
         char entry[512];
         char shortname[448];
         snprintf(shortname, sizeof(shortname), "%s", GetFileName(app->songs[i]));
@@ -298,61 +340,113 @@ static void draw_options(App *app)
     ClearBackground((Color){ 16, 15, 24, 255 });
     int w = GetScreenWidth(), h = GetScreenHeight();
     static int sel = 0;
-    const int rows = 4;
+    const int rows = 5;
 
     if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+        sfx_play(SFX_BACK, 0.8f);
+        config_save(&app->config);
         app->screen = SCR_BROWSER;
         return;
     }
-    (void)rows;
-    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) sel = (sel + rows) % rows;
+
+    int prev_sel = sel;
+    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) sel = (sel + rows - 1) % rows;
     if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) sel = (sel + 1) % rows;
+    if (sel != prev_sel) sfx_play(SFX_CLICK, 0.6f);
 
     int left = IsKeyPressed(KEY_LEFT) ? -1 : IsKeyPressed(KEY_RIGHT) ? 1 : 0;
-    switch (sel) {
-    case 0: app->config.offset_ms += left * (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? 5 : 1); break;
-    case 1: if (left) { app->config.scroll_speed += left;
-              if (app->config.scroll_speed < 1) app->config.scroll_speed = 1;
-              if (app->config.scroll_speed > 10) app->config.scroll_speed = 10; } break;
-    case 2: if (left) { app->config.volume += left * 0.05f;
-              if (app->config.volume < 0) app->config.volume = 0;
-              if (app->config.volume > 1) app->config.volume = 1; } break;
-    case 3: app->config.difficulty = (app->config.difficulty + (left > 0 ? 1 : DIFF_COUNT - 1)) % DIFF_COUNT; break;
+
+    /* geometria compartida por el input de raton y el dibujo */
+    const int y0 = 150, row_h = 78;
+    Rectangle row_rect[5], btn_l[5], btn_r[5];
+    for (int i = 0; i < rows; i++) {
+        int y = y0 + i * row_h;
+        row_rect[i] = (Rectangle){ (float)w / 2 - 310, (float)y - 10, 620, 50 };
+        btn_l[i]    = (Rectangle){ (float)w / 2 + 216, (float)y - 6, 36, 38 };
+        btn_r[i]    = (Rectangle){ (float)w / 2 + 296, (float)y - 6, 36, 38 };
     }
+
+    Vector2 m = GetMousePosition();
+    for (int i = 0; i < rows; i++) {
+        if (CheckCollisionPointRec(m, row_rect[i]) && sel != i) {
+            sel = i;
+            sfx_play(SFX_CLICK, 0.4f);
+        }
+        if (CheckCollisionPointRec(m, btn_l[i]) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) left = -1;
+        if (CheckCollisionPointRec(m, btn_r[i]) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) left = 1;
+    }
+
+    bool changed = false;
+    if (left) {
+        switch (sel) {
+        case 0:
+            app->config.offset_ms += left * (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? 5 : 1);
+            changed = true;
+            break;
+        case 1: {
+            int ns = app->config.scroll_speed + left;
+            if (ns < 1) ns = 1;
+            if (ns > 10) ns = 10;
+            if (ns != app->config.scroll_speed) { app->config.scroll_speed = ns; changed = true; }
+            break;
+        }
+        case 2: {
+            float nv = app->config.volume + left * 0.05f;
+            if (nv < 0) nv = 0;
+            if (nv > 1) nv = 1;
+            if (nv != app->config.volume) { app->config.volume = nv; changed = true; }
+            break;
+        }
+        case 3:
+            app->config.difficulty = (app->config.difficulty + left + DIFF_COUNT) % DIFF_COUNT;
+            changed = true;
+            break;
+        case 4:
+            app->config.key_mode = (app->config.key_mode + left + 3) % 3;
+            changed = true;
+            break;
+        }
+    }
+    if (changed) sfx_play(SFX_CLICK, 0.8f);
 
     center_text("Opciones", 60, 34, TEXT_MAIN);
 
-    const char *names[4] = { "Offset de audio", "Velocidad", "Volumen", "Dificultad" };
-    char vals[4][96];
+    const char *names[5] = { "Offset de audio", "Velocidad", "Volumen", "Dificultad", "Modo de teclas" };
+    char vals[5][96];
     snprintf(vals[0], sizeof(vals[0]), "%+d ms", app->config.offset_ms);
     snprintf(vals[1], sizeof(vals[1]), "%d", app->config.scroll_speed);
     snprintf(vals[2], sizeof(vals[2]), "%d%%", (int)(app->config.volume * 100));
     snprintf(vals[3], sizeof(vals[3]), "%s", difficulty_name(app->config.difficulty));
+    snprintf(vals[4], sizeof(vals[4]), "%s", key_mode_name(app->config.key_mode));
 
-    const char *help[4] = {
+    const char *help[5] = {
         "mas alto = notas tarde (si te suena adelantado, subelo)",
         "rapidez de caida de las notas",
         "volumen de la musica",
-        "densidad del chart generado"
+        "densidad del chart generado",
+        "3K: D F J  -  4K: D F J K  -  5K: D F ESPACIO J K"
     };
 
-    int y = 150;
-    for (int i = 0; i < rows; i++, y += 78) {
+    for (int i = 0; i < rows; i++) {
+        int y = y0 + i * row_h;
         Color c = i == sel ? TEXT_MAIN : TEXT_SUB;
         text_draw(names[i], w / 2 - 260, y, 24, c);
         int vw = text_measure(vals[i], 24);
         text_draw(vals[i], w / 2 + 200 - vw, y, 24, i == sel ? ACCENT : TEXT_SUB);
         text_draw(help[i], w / 2 - 260, y + 30, 15, TEXT_SUB);
-        if (i == sel)
-            text_draw("<  >", w / 2 + 230, y, 22, ACCENT_DIM);
-        /* volume bar */
+        if (i == sel) {
+            Color ha = CheckCollisionPointRec(m, btn_l[i]) ? ACCENT : ACCENT_DIM;
+            Color hb = CheckCollisionPointRec(m, btn_r[i]) ? ACCENT : ACCENT_DIM;
+            text_draw("<", (int)btn_l[i].x + 10, y, 24, ha);
+            text_draw(">", (int)btn_r[i].x + 10, y, 24, hb);
+        }
         if (i == 2) {
             DrawRectangle(w / 2 - 260, y + 52, 460, 6, (Color){ 255, 255, 255, 25 });
             DrawRectangle(w / 2 - 260, y + 52, (int)(460 * app->config.volume), 6, ACCENT);
         }
     }
 
-    const char *back = "[ENTER/ESC] volver";
+    const char *back = "[ENTER/ESC] volver   -   raton: click en < y >";
     center_text(back, h - 60, 18, TEXT_SUB);
 }
 
@@ -364,7 +458,8 @@ static void analyze_do(App *app)
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
     if (app->song_data) { song_data_free(app->song_data); app->song_data = NULL; }
 
-    char *cache = chart_cache_path(app->current_song, app->config.difficulty);
+    int lanes = key_mode_lanes(app->config.key_mode);
+    char *cache = chart_cache_path(app->current_song, app->config.difficulty, lanes);
     if (cache && FileExists(cache)) {
         app->chart = chart_load(cache);
         diag_step("chart desde cache: %d notas, bpm %.0f",
@@ -376,7 +471,8 @@ static void analyze_do(App *app)
         if (!app->song_data) { free(cache); app->screen = SCR_ERROR; return; }
         float *mono = song_data_mono_float(app->song_data);
         app->chart = mono ? analysis_generate(mono, app->song_data->sample_rate,
-                                              app->song_data->frame_count, app->config.difficulty)
+                                              app->song_data->frame_count,
+                                              app->config.difficulty, lanes)
                           : NULL;
         free(mono);
         if (app->chart)
@@ -427,10 +523,12 @@ static void enter_results(App *app)
 {
     app->result = game_result(app->game);
     int rank = game_rank(&app->result);
-    const BestScore *prev = scores_find(app->current_song, app->config.difficulty);
+    const BestScore *prev = scores_find(app->current_song, app->config.difficulty,
+                                        key_mode_lanes(app->config.key_mode));
     app->prev_best = prev ? prev->score : 0;
     app->new_best = app->result.score > app->prev_best;
-    scores_record(app->current_song, app->config.difficulty, app->result.score,
+    scores_record(app->current_song, app->config.difficulty,
+                  key_mode_lanes(app->config.key_mode), app->result.score,
                   app->result.accuracy, app->result.max_combo, rank);
     app->config.offset_ms = app->game ? game_settings(app->game)->offset_ms : app->config.offset_ms;
     app->config.scroll_speed = app->game ? game_settings(app->game)->scroll_speed : app->config.scroll_speed;

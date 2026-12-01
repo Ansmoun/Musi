@@ -57,7 +57,7 @@ int main(void)
         float *mono = song_data_mono_float(s);
         CHECK(mono != NULL, "mono float view");
         if (mono) {
-            Chart *c = analysis_generate(mono, s->sample_rate, s->frame_count, DIFF_NORMAL);
+            Chart *c = analysis_generate(mono, s->sample_rate, s->frame_count, DIFF_NORMAL, 4);
             CHECK(c != NULL, "chart from decoded wav");
             if (c) {
                 CHECK(c->count >= 10, "notes found (15 onsets at 4 Hz over ~4s)");
@@ -96,21 +96,22 @@ int main(void)
 
     /* scores */
     scores_init();
-    scores_record("/tmp/a.mp3", DIFF_NORMAL, 123456, 97.5f, 210, 1);
-    scores_record("/tmp/a.mp3", DIFF_NORMAL, 999, 40.0f, 3, 5);   /* lower: ignored */
-    scores_record("/tmp/a.mp3", DIFF_HARD, 55555, 80.0f, 90, 3);
-    const BestScore *b = scores_find("/tmp/a.mp3", DIFF_NORMAL);
+    scores_record("/tmp/a.mp3", DIFF_NORMAL, 4, 123456, 97.5f, 210, 1);
+    scores_record("/tmp/a.mp3", DIFF_NORMAL, 4, 999, 40.0f, 3, 5);   /* lower: ignored */
+    scores_record("/tmp/a.mp3", DIFF_HARD, 4, 55555, 80.0f, 90, 3);
+    const BestScore *b = scores_find("/tmp/a.mp3", DIFF_NORMAL, 4);
     CHECK(b && b->score == 123456 && fabsf(b->accuracy - 97.5f) < 0.01f, "best kept, lower ignored");
-    CHECK(scores_find("/tmp/a.mp3", DIFF_HARD) != NULL, "per-difficulty scores");
-    CHECK(scores_find("/tmp/nonexistent", DIFF_EASY) == NULL, "unknown -> NULL");
+    CHECK(scores_find("/tmp/a.mp3", DIFF_HARD, 4) != NULL, "per-difficulty scores");
+    CHECK(scores_find("/tmp/a.mp3", DIFF_NORMAL, 5) == NULL, "per-lane-mode scores");
+    CHECK(scores_find("/tmp/nonexistent", DIFF_EASY, 4) == NULL, "unknown -> NULL");
     scores_shutdown();
     scores_init();
-    b = scores_find("/tmp/a.mp3", DIFF_NORMAL);
+    b = scores_find("/tmp/a.mp3", DIFF_NORMAL, 4);
     CHECK(b && b->score == 123456, "scores persisted across sessions");
     scores_shutdown();
 
     /* chart cache path */
-    char *cp = chart_cache_path("/tmp/a.mp3", DIFF_NORMAL);
+    char *cp = chart_cache_path("/tmp/a.mp3", DIFF_NORMAL, 4);
     CHECK(cp && strstr(cp, ".chart"), "cache path generated");
     free(cp);
 
