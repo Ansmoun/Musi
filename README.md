@@ -23,7 +23,11 @@ instaladores.
   con flechas como alternativa): el chart se genera y se cachea por modo,
   y los récords se guardan por canción + dificultad + modo.
 - **Juicios** PERFECT / GREAT / GOOD / MISS, combo, puntuación sobre 1.000.000,
-  precisión y rango SS–D.
+  precisión y rango SS–D. Insignias de **FULL COMBO** y **ALL PERFECT** en los
+  resultados.
+- **Navegador con búsqueda incremental**: escribe para saltar a la canción
+  cuyo nombre empiece por lo tecleado (BACKSPACE corrige, se limpia sola al
+  cabo de un segundo).
 - **Pulido**: highway a pantalla completa (las notas caen hasta los
   receptores, junto al borde inferior), partículas y anillos al acertar,
   fondo que pulsa con los graves de la canción, efectos de sonido CC0
