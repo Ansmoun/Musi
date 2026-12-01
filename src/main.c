@@ -92,12 +92,17 @@ int main(int argc, char **argv)
         app_set_music_dir(&app, argv[1]);
         app.screen = SCR_BROWSER;
     }
-    /* MUSI_SCREEN=titulo|browser|opciones: pantalla inicial (diagnostico) */
+    /* MUSI_SCREEN=titulo|browser|opciones|juego: pantalla inicial (diagnostico) */
     const char *fs = getenv("MUSI_SCREEN");
     if (fs) {
         if (!strcmp(fs, "titulo"))  app.screen = SCR_TITLE;
         if (!strcmp(fs, "browser")) app.screen = SCR_BROWSER;
         if (!strcmp(fs, "opciones")) app.screen = SCR_OPTIONS;
+        if (!strcmp(fs, "juego") && app.song_count > 0) {
+            snprintf(app.current_song, sizeof(app.current_song), "%s", app.songs[0]);
+            app.screen = SCR_ANALYZE;
+            app.analyze_started = false;
+        }
     }
     diag_step("tras app_init (pantalla titulo)");
 
