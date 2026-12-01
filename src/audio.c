@@ -1,7 +1,10 @@
 /* audio.c - decoding + streaming playback */
 #include "audio.h"
+#include "diag.h"
+#include "util.h"
 #include <raylib.h>
 
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,6 +102,10 @@ static int16_t *load_wav_memory(const uint8_t *data, long size, long *out_frames
         pos = body + clen + (clen & 1);
     }
     if (fmt < 0 || !samples || channels < 1 || channels > 8 || rate < 4000) return NULL;
+    /* solo PCM aceptable; a-law/mu-law/etc. caen al decoder ffmpeg */
+    if (fmt == 1 && bits != 8 && bits != 16 && bits != 24 && bits != 32) return NULL;
+    if (fmt == 3 && bits != 32) return NULL;
+    if (fmt != 1 && fmt != 3) return NULL;
     int16_t *out = convert_pcm(samples, sample_bytes, rate, channels, fmt, bits, out_frames);
     if (out) *out_rate = 44100;
     return out;
@@ -141,10 +148,11 @@ static char *shell_quote(const char *s)
 static int16_t *decode_with_ffmpeg(const char *path, long *out_frames, char *err, int err_size)
 {
     char *quoted = shell_quote(path);
+    char *errfile = make_temp_path("musi-ffmpeg");
     char cmd[1024];
     snprintf(cmd, sizeof(cmd),
-             "ffmpeg -v error -nostats -i %s -ac 2 -ar 44100 -f s16le pipe:1 2>/dev/null",
-             quoted);
+             "ffmpeg -v error -nostats -i %s -ac 2 -ar 44100 -f s16le pipe:1 2>%s",
+             quoted, errfile);
     free(quoted);
 
     FILE *p = popen(cmd, "r");
@@ -161,13 +169,26 @@ static int16_t *decode_with_ffmpeg(const char *path, long *out_frames, char *err
         len += got;
     }
     int rc = pclose(p);
-    if (len == 0 || (rc != 0 && rc != 256)) {
+    if (len == 0) {
+        char why[256] = { 0 };
+        FILE *ef = fopen(errfile, "r");
+        if (ef) {
+            char line[256] = { 0 }, last[256] = { 0 };
+            while (fgets(line, sizeof(line), ef)) snprintf(last, sizeof(last), "%s", line);
+            fclose(ef);
+            last[strcspn(last, "\n")] = 0;
+            snprintf(why, sizeof(why), ": %.120s", last);
+        }
+        unlink(errfile);
         free(buf);
         snprintf(err, err_size,
-                 "ffmpeg no pudo decodificar este archivo (o no esta instalado). "
-                 "Instalalo con: sudo apt install ffmpeg");
+                 "ffmpeg no pudo decodificar este archivo (o no esta instalado)%s. "
+                 "Instalalo con: sudo xbps-install ffmpeg", why);
         return NULL;
     }
+    unlink(errfile);
+    if (rc != 0)
+        diag_step("ffmpeg aviso: estado de salida %d con %zu bytes decodificados", rc, len);
     *out_frames = (long)(len / 4);
     return (int16_t *)buf;
 }
@@ -179,16 +200,41 @@ SongData *audio_decode(const char *path, char *err, int err_size)
     long size = 0;
     uint8_t *raw = read_entire_file(path, &size);
     int rate = 0;
+    const char *how = "wav";
     if (raw) {
         s->samples = load_wav_memory(raw, size, &frames, &rate);
         free(raw);
     }
-    if (!s->samples)
+    if (!s->samples) {
+        how = "ffmpeg";
         s->samples = decode_with_ffmpeg(path, &frames, err, err_size);
+    }
     if (!s->samples) { free(s); return NULL; }
+
+    /* normalizar a pico 0.95: pistas poco voluminosas quedan casi sin
+     * notas (umbral de flujo espectral) y casi inaudibles */
+    long n = frames * 2;
+    int16_t peak = 0;
+    for (long i = 0; i < n; i++) {
+        int16_t v = s->samples[i];
+        if (v < 0) v = (int16_t)(-v);
+        if (v > peak) peak = v;
+    }
+    if (peak > 0 && peak < 31133) {
+        float g = 31133.0f / (float)peak;
+        for (long i = 0; i < n; i++) {
+            int v = (int)((float)s->samples[i] * g);
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            s->samples[i] = (int16_t)v;
+        }
+    }
+
     s->frame_count = frames;
     s->sample_rate = 44100;
     s->channels = 2;
+    diag_step("decode ok: %s | %.1fs (%ld frames) via %s, pico pre-normalizado %d/32767",
+              GetFileName(path), (double)frames / 44100.0, frames, how, peak);
     return s;
 }
 

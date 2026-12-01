@@ -309,6 +309,9 @@ static void analyze_do(App *app)
     char *cache = chart_cache_path(app->current_song, app->config.difficulty);
     if (cache && FileExists(cache)) {
         app->chart = chart_load(cache);
+        diag_step("chart desde cache: %d notas, bpm %.0f",
+                  app->chart ? app->chart->count : -1,
+                  app->chart ? app->chart->bpm : 0.0f);
     }
     if (!app->chart) {
         app->song_data = audio_decode(app->current_song, app->analyze_err, sizeof(app->analyze_err));
@@ -318,7 +321,11 @@ static void analyze_do(App *app)
                                               app->song_data->frame_count, app->config.difficulty)
                           : NULL;
         free(mono);
+        if (app->chart)
+            diag_step("analisis: %d notas, bpm %.0f, duracion %.1fs",
+                      app->chart->count, app->chart->bpm, app->chart->duration);
         if (!app->chart) {
+            diag_step("analisis: 0 notas");
             snprintf(app->analyze_err, sizeof(app->analyze_err),
                      "No se detectaron notas en esta cancion");
             free(cache);

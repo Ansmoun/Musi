@@ -48,10 +48,10 @@ build/test_analysis: tests/test_analysis.c src/analysis.c src/analysis.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ tests/test_analysis.c src/analysis.c -lm
 
-build/test_audio: tests/test_audio.c src/audio.c src/analysis.c src/util.c src/*.h tests/raylib_stubs.c
+build/test_audio: tests/test_audio.c src/audio.c src/analysis.c src/util.c src/diag.c src/*.h tests/raylib_stubs.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -I $(RAYLIB_INCLUDE) -o $@ tests/test_audio.c src/audio.c \
-		src/analysis.c src/util.c tests/raylib_stubs.c -lm
+		src/analysis.c src/util.c src/diag.c tests/raylib_stubs.c -lm
 
 clean:
 	rm -rf build
