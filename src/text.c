@@ -2,6 +2,8 @@
 #include "text.h"
 #include "fontdata.h"
 
+#include "diag.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 static Font g_font;
@@ -21,7 +23,11 @@ void text_init(void)
     for (int i = 0; i < cp_count; i++) heap_cps[i] = cps[i];
     free(cps);
 
+    diag_step("fuente: antes LoadFontFromMemory (%d codepoints, %.1fkB ttf)",
+              cp_count, (double)MUSI_FONT_SIZE / 1024.0);
     g_font = LoadFontFromMemory(".ttf", MUSI_FONT_DATA, (int)MUSI_FONT_SIZE, 48, heap_cps, cp_count);
+    diag_step("fuente: atlas %dx%d, %d glyphs",
+              g_font.texture.width, g_font.texture.height, g_font.glyphCount);
     free(heap_cps);
     SetTextureFilter(g_font.texture, TEXTURE_FILTER_BILINEAR);
     g_loaded = true;

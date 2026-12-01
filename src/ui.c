@@ -3,6 +3,7 @@
 #include <raylib.h>
 #include "compat.h"
 #include "text.h"
+#include "diag.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -85,9 +86,13 @@ static void handle_dropped(App *app)
 void app_init(App *app)
 {
     memset(app, 0, sizeof(*app));
+    diag_step("app_init: config_load");
     config_load(&app->config);
+    diag_step("app_init: config (dir=%s)", app->config.music_dir);
     scores_init();
+    diag_step("app_init: puntuaciones");
     load_music_dir(app);
+    diag_step("app_init: %d canciones en %s", app->song_count, app->config.music_dir);
     app->screen = SCR_TITLE;
     app->title_time = 0;
 }
@@ -445,6 +450,18 @@ static void draw_error(App *app)
 
 void app_frame(App *app)
 {
+    static const char *names[] = {
+        [SCR_TITLE] = "titulo",   [SCR_BROWSER] = "browser",
+        [SCR_OPTIONS] = "opciones", [SCR_ANALYZE] = "analisis",
+        [SCR_RESULTS] = "resultados", [SCR_ERROR] = "error",
+        [SCR_GAME] = "juego",     [SCR_QUIT] = "salir",
+    };
+    static int last_screen = -1;
+    if ((int)app->screen != last_screen) {
+        last_screen = (int)app->screen;
+        diag_step("pantalla=%s", names[last_screen] ? names[last_screen] : "?");
+    }
+
     switch (app->screen) {
     case SCR_TITLE:   draw_title(app); break;
     case SCR_BROWSER: draw_browser(app); break;

@@ -57,6 +57,18 @@ cabeceras están en otra parte, añade también `RAYLIB_INCLUDE=/ruta/raylib/src
 
 El código es compatible con raylib 5.5 y 6.x (ver `src/compat.h`).
 
+## Diagnóstico
+
+El juego registra cada etapa del arranque (con uso de memoria) en stderr y en
+`~/.cache/musi/startup-<pid>.log`; si crashea, escribe la señal y el último
+paso alcanzado. Para aislar problemas de driver hay dos interruptores en
+runtime:
+
+```bash
+MUSI_NO_VSYNC=1 ./build/musi   # desactiva el hint de vsync
+MUSI_NO_MSAA=1 ./build/musi    # desactiva el antialiasing x4
+```
+
 ## Jugar
 
 ```bash
