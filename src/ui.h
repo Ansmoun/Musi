@@ -1,0 +1,51 @@
+/* ui.h - app flow: title, browser, options, analysis, results */
+#ifndef MUSI_UI_H
+#define MUSI_UI_H
+
+#include "analysis.h"
+#include "audio.h"
+#include "game.h"
+#include "util.h"
+
+typedef enum {
+    SCR_TITLE = 0,
+    SCR_BROWSER,
+    SCR_OPTIONS,
+    SCR_ANALYZE,
+    SCR_GAME,
+    SCR_RESULTS,
+    SCR_ERROR,
+    SCR_QUIT
+} Screen;
+
+typedef struct {
+    Config    config;
+    Screen    screen;
+
+    char    **songs;
+    int       song_count;
+    int       song_sel;
+    float     scroll_off;
+
+    char      current_song[1024];
+    Chart    *chart;
+    SongData *song_data;
+    GameState *game;
+
+    bool      analyze_started;
+    char      analyze_err[512];
+
+    GameResult result;
+    bool       new_best;
+    int        prev_best;
+
+    float     title_time;
+    float     error_hold;
+} App;
+
+void app_init(App *app);
+void app_shutdown(App *app);
+void app_frame(App *app);   /* update + draw current screen */
+void app_set_music_dir(App *app, const char *dir);
+
+#endif

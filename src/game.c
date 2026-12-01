@@ -1,0 +1,557 @@
+/* game.c - gameplay */
+#include "game.h"
+#include <raylib.h>
+#include "text.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PERFECT_WIN 0.042f
+#define GREAT_WIN   0.085f
+#define GOOD_WIN    0.125f
+#define MISS_AFTER  0.150f
+#define LEAD_IN     2.0f
+
+#define MAX_PARTICLES 512
+#define MAX_RINGS     32
+
+static const float JUDG_WEIGHT[4] = { 1.0f, 0.66f, 0.33f, 0.0f };
+static const char *JUDG_NAME[4]   = { "PERFECT", "GREAT", "GOOD", "MISS" };
+static const Color JUDG_COLOR[4]  = {
+    { 120, 255, 210, 255 },
+    { 110, 185, 255, 255 },
+    { 255, 205, 110, 255 },
+    { 255,  95, 110, 255 }
+};
+static const Color LANE_COLOR[4] = {
+    { 150, 110, 255, 255 },
+    {  80, 200, 255, 255 },
+    { 255, 110, 190, 255 },
+    { 255, 180,  90, 255 }
+};
+static const char *LANE_KEY_NAME[4] = { "D", "F", "J", "K" };
+static const int LANE_KEYS[4] = { KEY_D, KEY_F, KEY_J, KEY_K };
+static const int LANE_KEYS_ALT[4] = { KEY_LEFT, KEY_DOWN, KEY_UP, KEY_RIGHT };
+
+typedef struct {
+    Vector2 pos, vel;
+    float   life, max_life, size;
+    Color   color;
+} Particle;
+
+typedef struct {
+    float time;   /* remaining seconds */
+    int   lane;
+} Ring;
+
+static void draw_game(GameState *g, float dt);
+static void draw_pause_overlay(GameState *g);
+
+struct GameState {
+    Chart    *chart;
+    SongData *song;
+    Config    cfg;
+    Player    player;
+
+    int8_t   *note_judged;
+    int       next_note;
+
+    double    start_wall;
+    bool      audio_started;
+    double    song_time;
+    float     travel_time;
+
+    int       score;
+    double    acc_weight;
+    int       judged;
+    int       combo, max_combo;
+    int       counts[4];
+
+    float     lane_flash[4];
+    float     key_hold[4];
+    float     judge_timer;
+    Judgment  last_judg;
+    float     combo_pop;
+
+    Particle  particles[MAX_PARTICLES];
+    int       particle_count;
+    Ring      rings[MAX_RINGS];
+    int       ring_count;
+
+    bool      paused;
+    int       pause_sel;
+    double    pause_wall;
+    float     end_fade;
+};
+
+static float pulse_at(const GameState *g, double t)
+{
+    const Chart *c = g->chart;
+    if (!c->pulse || c->pulse_count == 0 || c->pulse_rate <= 0) return 0.0f;
+    int idx = (int)(t * c->pulse_rate);
+    if (idx < 0) idx = 0;
+    if (idx >= c->pulse_count) idx = c->pulse_count - 1;
+    return c->pulse[idx];
+}
+
+/* ------------------------------ layout ------------------------------ */
+
+static Rectangle highway_rect(void)
+{
+    float w = (float)GetScreenWidth();
+    float h = (float)GetScreenHeight();
+    float road_w = w < 700.0f ? w * 0.92f : 520.0f;
+    return (Rectangle){ (w - road_w) / 2.0f, 64.0f, road_w, h - 210.0f };
+}
+
+static float lane_width(void) { return highway_rect().width / 4.0f; }
+
+static float receptor_y(void)
+{
+    Rectangle r = highway_rect();
+    return r.y + r.height - 46.0f;
+}
+
+static float lane_center_x(int lane)
+{
+    Rectangle r = highway_rect();
+    return r.x + lane_width() * (lane + 0.5f);
+}
+
+static float note_y_for_time(const GameState *g, double note_time)
+{
+    Rectangle r = highway_rect();
+    double dt = note_time - g->song_time;
+    return receptor_y() - (float)(dt / g->travel_time) * (receptor_y() - r.y);
+}
+
+/* ------------------------------ fx ------------------------------ */
+
+static void spawn_hit_fx(GameState *g, int lane, Color color)
+{
+    float x = lane_center_x(lane), y = receptor_y();
+    for (int i = 0; i < 14 && g->particle_count < MAX_PARTICLES; i++) {
+        Particle *p = &g->particles[g->particle_count++];
+        float ang = ((float)(rand() % 360)) * DEG2RAD;
+        float spd = 130.0f + (float)(rand() % 260);
+        p->pos = (Vector2){ x, y };
+        p->vel = (Vector2){ cosf(ang) * spd, sinf(ang) * spd - 150.0f };
+        p->max_life = p->life = 0.4f + (float)(rand() % 30) / 100.0f;
+        p->size = 3.0f + (float)(rand() % 4);
+        p->color = color;
+    }
+    if (g->ring_count < MAX_RINGS)
+        g->rings[g->ring_count++] = (Ring){ 0.35f, lane };
+}
+
+static void update_fx(GameState *g, float dt)
+{
+    for (int i = g->particle_count - 1; i >= 0; i--) {
+        Particle *p = &g->particles[i];
+        p->life -= dt;
+        if (p->life <= 0) {
+            g->particles[i] = g->particles[--g->particle_count];
+            continue;
+        }
+        p->pos.x += p->vel.x * dt;
+        p->pos.y += p->vel.y * dt;
+        p->vel.y += 500.0f * dt;
+        p->vel.x *= (1.0f - 1.5f * dt);
+    }
+    for (int i = g->ring_count - 1; i >= 0; i--) {
+        g->rings[i].time -= dt;
+        if (g->rings[i].time <= 0)
+            g->rings[i] = g->rings[--g->ring_count];
+    }
+    for (int l = 0; l < 4; l++)
+        if (g->lane_flash[l] > 0) g->lane_flash[l] -= dt * 3.0f;
+    if (g->judge_timer > 0) g->judge_timer -= dt;
+    if (g->combo_pop > 0) g->combo_pop -= dt * 3.0f;
+}
+
+/* ------------------------------ judging ------------------------------ */
+
+static void apply_judgment(GameState *g, int note_idx, Judgment j)
+{
+    g->note_judged[note_idx] = (int8_t)(j + 1);
+    g->counts[j]++;
+    g->judged++;
+    g->acc_weight += JUDG_WEIGHT[j];
+    g->score += (int)(1000000.0 * JUDG_WEIGHT[j] / (double)g->chart->count);
+    if (j == JUDG_MISS) {
+        g->combo = 0;
+    } else {
+        g->combo++;
+        if (g->combo > g->max_combo) g->max_combo = g->combo;
+        g->combo_pop = 1.0f;
+        spawn_hit_fx(g, g->chart->notes[note_idx].lane, JUDG_COLOR[j]);
+    }
+    g->last_judg = j;
+    g->judge_timer = 0.8f;
+    if (j != JUDG_MISS)
+        g->lane_flash[g->chart->notes[note_idx].lane] = 1.0f;
+}
+
+static void try_hit(GameState *g, int lane)
+{
+    double t = g->song_time;
+    int best = -1;
+    double best_abs = 1e9;
+    for (int i = g->next_note; i < g->chart->count; i++) {
+        const ChartNote *n = &g->chart->notes[i];
+        if (n->time - t > GOOD_WIN) break;
+        if (g->note_judged[i] || n->lane != lane) continue;
+        double d = fabs(n->time - t);
+        if (d < best_abs) { best_abs = d; best = i; }
+    }
+    if (best < 0) return;
+    Judgment j = best_abs <= PERFECT_WIN ? JUDG_PERFECT
+               : best_abs <= GREAT_WIN   ? JUDG_GREAT
+               :                           JUDG_GOOD;
+    apply_judgment(g, best, j);
+}
+
+static void check_misses(GameState *g)
+{
+    double t = g->song_time;
+    while (g->next_note < g->chart->count) {
+        int i = g->next_note;
+        const ChartNote *n = &g->chart->notes[i];
+        if (n->time - t > MISS_AFTER) break;
+        if (!g->note_judged[i]) {
+            /* window passed unhit: mark the nearest still-pending note as miss */
+            apply_judgment(g, i, JUDG_MISS);
+        }
+        g->next_note++;
+    }
+}
+
+/* ------------------------------ lifecycle ------------------------------ */
+
+GameState *game_create(Chart *chart, SongData *song, const Config *cfg)
+{
+    GameState *g = calloc(1, sizeof(GameState));
+    g->chart = chart;
+    g->song = song;
+    g->cfg = *cfg;
+    g->note_judged = calloc((size_t)(chart->count > 0 ? chart->count : 1), 1);
+    g->next_note = 0;
+    g->travel_time = 1.35f - 0.09f * cfg->scroll_speed;
+    g->last_judg = JUDG_NONE;
+    g->start_wall = GetTime();
+    g->song_time = -LEAD_IN;
+    audio_player_open(&g->player, song);
+    audio_player_set_volume(&g->player, cfg->volume);
+    return g;
+}
+
+void game_free(GameState *g)
+{
+    if (!g) return;
+    audio_player_close(&g->player);
+    free(g->note_judged);
+    free(g);
+}
+
+GameResult game_result(const GameState *g)
+{
+    GameResult r;
+    memset(&r, 0, sizeof(r));
+    r.score = g->score;
+    r.max_combo = g->max_combo;
+    r.total_notes = g->chart->count;
+    for (int i = 0; i < 4; i++) r.counts[i] = g->counts[i];
+    r.accuracy = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 0.0f;
+    return r;
+}
+
+const Config *game_settings(const GameState *g)
+{
+    return &g->cfg;
+}
+
+int game_rank(const GameResult *r)
+{
+    if (r->total_notes == 0) return 5;
+    float a = r->accuracy;
+    if (a >= 99.0f) return 0;
+    if (a >= 95.0f) return 1;
+    if (a >= 90.0f) return 2;
+    if (a >= 80.0f) return 3;
+    if (a >= 70.0f) return 4;
+    return 5;
+}
+
+/* ------------------------------ update ------------------------------ */
+
+GameStatus game_update(GameState *g)
+{
+    float dt = GetFrameTime();
+
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        if (g->paused) {
+            g->paused = false;
+            if (!g->audio_started)
+                g->start_wall += GetTime() - g->pause_wall;
+            audio_player_resume(&g->player);
+        } else {
+            g->paused = true;
+            g->pause_sel = 0;
+            g->pause_wall = GetTime();
+            audio_player_pause(&g->player);
+        }
+    }
+
+    if (g->paused) {
+        int n = 3;
+        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) g->pause_sel = (g->pause_sel + n - 1) % n;
+        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) g->pause_sel = (g->pause_sel + 1) % n;
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+            switch (g->pause_sel) {
+            case 0:
+                g->paused = false;
+                if (!g->audio_started)
+                    g->start_wall += GetTime() - g->pause_wall;
+                audio_player_resume(&g->player);
+                break;
+            case 1: return GR_RESTART;
+            case 2: return GR_QUIT;
+            }
+        }
+        update_fx(g, dt);
+        draw_game(g, dt);
+        draw_pause_overlay(g);
+        return GR_RUNNING;
+    }
+
+    /* clock */
+    if (!g->audio_started) {
+        g->song_time = -LEAD_IN + (GetTime() - g->start_wall);
+        if (g->song_time >= 0.0) {
+            audio_player_play(&g->player, 0.0);
+            g->audio_started = true;
+        }
+    }
+    if (g->audio_started) {
+        audio_player_update(&g->player);
+        double t = audio_player_time(&g->player) + g->cfg.offset_ms / 1000.0;
+        if (t > g->song_time) g->song_time = t;
+    }
+
+    /* input */
+    for (int l = 0; l < 4; l++) {
+        if (IsKeyPressed(LANE_KEYS[l]) || IsKeyPressed(LANE_KEYS_ALT[l]))
+            try_hit(g, l);
+        g->key_hold[l] = (IsKeyDown(LANE_KEYS[l]) || IsKeyDown(LANE_KEYS_ALT[l])) ? 1.0f : 0.0f;
+    }
+    check_misses(g);
+    update_fx(g, dt);
+
+    if (IsKeyPressed(KEY_ONE))   g->cfg.offset_ms -= 5;
+    if (IsKeyPressed(KEY_TWO))   g->cfg.offset_ms += 5;
+    if (IsKeyPressed(KEY_MINUS)) g->cfg.scroll_speed = g->cfg.scroll_speed > 1 ? g->cfg.scroll_speed - 1 : 1;
+    if (IsKeyPressed(KEY_EQUAL)) g->cfg.scroll_speed = g->cfg.scroll_speed < 10 ? g->cfg.scroll_speed + 1 : 10;
+
+    bool done = (g->audio_started && g->player.finished) ||
+                (g->chart->count > 0 && g->song_time > g->chart->duration + 1.0);
+    if (done) g->end_fade += dt;
+
+    draw_game(g, dt);
+
+    return done && g->end_fade > 1.2f ? GR_FINISHED : GR_RUNNING;
+}
+
+/* ------------------------------ rendering ------------------------------ */
+
+static void draw_background(const GameState *g)
+{
+    ClearBackground((Color){ 16, 15, 24, 255 });
+    float pulse = pulse_at(g, g->song_time);
+    float w = (float)GetScreenWidth(), h = (float)GetScreenHeight();
+    float rad = 240.0f + pulse * 180.0f;
+    Color glow = { 90, 60, 160, (unsigned char)(36 + pulse * 50) };
+    DrawCircleGradient((Vector2){ w / 2, h / 2 }, rad, glow, (Color){ 16, 15, 24, 0 });
+
+    for (int l = 0; l < 4; l++) {
+        Rectangle r = highway_rect();
+        float x = lane_center_x(l);
+        Color c = LANE_COLOR[l];
+        c.a = 8;
+        DrawRectangle(x - lane_width() / 2, r.y, lane_width(), r.height, c);
+    }
+}
+
+static void draw_highway(void)
+{
+    Rectangle r = highway_rect();
+    DrawRectangleRec(r, (Color){ 10, 9, 16, 150 });
+    DrawRectangleLinesEx(r, 2.0f, (Color){ 130, 120, 200, 60 });
+    for (int l = 1; l < 4; l++)
+        DrawLineEx((Vector2){ r.x + lane_width() * l, r.y },
+                   (Vector2){ r.x + lane_width() * l, r.y + r.height }, 1.0f,
+                   (Color){ 130, 120, 200, 35 });
+}
+
+static void draw_receptors(const GameState *g)
+{
+    float lw = lane_width();
+    for (int l = 0; l < 4; l++) {
+        float x = lane_center_x(l), y = receptor_y();
+        float half = lw / 2.0f - 8.0f;
+        Rectangle rec = { x - half, y - 18, half * 2, 36 };
+        bool held = g->key_hold[l] > 0.0f;
+        bool flash = g->lane_flash[l] > 0.0f;
+        Color base = LANE_COLOR[l];
+        Color fill = base;
+        fill.a = held || flash ? 130 : 38;
+        DrawRectangleRounded(rec, 0.6f, 8, fill);
+        if (held || flash)
+            DrawRectangleRoundedLinesEx(rec, 0.6f, 8, 2.0f, base);
+        int fs = 18;
+        int tw = text_measure(LANE_KEY_NAME[l], fs);
+        Color tc = base;
+        tc.a = held || flash ? 230 : 120;
+        text_draw(LANE_KEY_NAME[l], (int)(x - tw / 2), (int)(y - fs / 2), fs, tc);
+
+        for (int i = 0; i < g->ring_count; i++) {
+            if (g->rings[i].lane != l) continue;
+            float t = 1.0f - g->rings[i].time / 0.35f;
+            float rad = 24.0f + t * 46.0f;
+            Color c = JUDG_COLOR[0];
+            c.a = (unsigned char)(160 * (1.0f - t));
+            DrawCircleLines((int)x, (int)y, rad, c);
+        }
+    }
+}
+
+static void draw_notes(const GameState *g)
+{
+    Rectangle r = highway_rect();
+    float lw = lane_width();
+    for (int i = g->next_note; i < g->chart->count; i++) {
+        const ChartNote *n = &g->chart->notes[i];
+        if (n->time - g->song_time > g->travel_time + 0.2) break;
+        if (g->note_judged[i]) continue;
+        float y = note_y_for_time(g, n->time);
+        if (y < r.y - 30) continue;
+        float x = lane_center_x(n->lane);
+        float half = lw / 2.0f - 10.0f;
+        Rectangle rec = { x - half, y - 11, half * 2, 22 };
+        Color c = LANE_COLOR[n->lane];
+        DrawRectangleRounded(rec, 0.75f, 8, c);
+        Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 5 };
+        Color top = c;
+        top.r = (unsigned char)(255 - (255 - top.r) * 0.4f);
+        top.g = (unsigned char)(255 - (255 - top.g) * 0.4f);
+        top.b = (unsigned char)(255 - (255 - top.b) * 0.4f);
+        top.a = 190;
+        DrawRectangleRounded(hi, 0.9f, 4, top);
+    }
+}
+
+static void draw_fx(const GameState *g)
+{
+    for (int i = 0; i < g->particle_count; i++) {
+        const Particle *p = &g->particles[i];
+        float a = p->life / p->max_life;
+        Color c = p->color;
+        c.a = (unsigned char)(220 * a);
+        DrawCircleV(p->pos, p->size * a + 1.0f, c);
+    }
+}
+
+static void draw_hud(const GameState *g)
+{
+    int w = GetScreenWidth(), h = GetScreenHeight();
+
+    /* progress bar */
+    float prog = 0.0f;
+    if (g->chart->duration > 0)
+        prog = (float)(g->song_time / g->chart->duration);
+    if (prog < 0) prog = 0;
+    if (prog > 1) prog = 1;
+    DrawRectangle(0, 0, w, 6, (Color){ 255, 255, 255, 18 });
+    DrawRectangle(0, 0, (int)(w * prog), 6, (Color){ 150, 110, 255, 220 });
+
+    /* score + accuracy */
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%07d", g->score);
+    text_draw(buf, w - 20 - text_measure(buf, 30), 22, 30, RAYWHITE);
+    float acc = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 100.0f;
+    snprintf(buf, sizeof(buf), "%.2f%%", acc);
+    text_draw(buf, w - 20 - text_measure(buf, 18), 56, 18, (Color){ 200, 200, 220, 200 });
+
+    /* song title-ish + difficulty + live offset hint */
+    snprintf(buf, sizeof(buf), "%s  |  speed %d  |  offset %+d ms", difficulty_name(g->cfg.difficulty),
+             g->cfg.scroll_speed, g->cfg.offset_ms);
+    text_draw(buf, 20, 24, 16, (Color){ 190, 185, 215, 170 });
+
+    /* judgment */
+    if (g->judge_timer > 0 && g->last_judg != JUDG_NONE) {
+        float a = g->judge_timer / 0.8f;
+        Color c = JUDG_COLOR[g->last_judg];
+        c.a = (unsigned char)(255 * a);
+        int fs = 30;
+        int tw = text_measure(JUDG_NAME[g->last_judg], fs);
+        text_draw(JUDG_NAME[g->last_judg], w / 2 - tw / 2, (int)receptor_y() - 150, fs, c);
+    }
+
+    /* combo */
+    if (g->combo > 2) {
+        float pop = 1.0f + 0.25f * g->combo_pop;
+        snprintf(buf, sizeof(buf), "%d", g->combo);
+        int fs = (int)(44 * pop);
+        int tw = text_measure(buf, fs);
+        text_draw(buf, w / 2 - tw / 2, h / 2 - fs, fs, (Color){ 255, 255, 255, 210 });
+        snprintf(buf, sizeof(buf), "COMBO");
+        int tw2 = text_measure(buf, 16);
+        text_draw(buf, w / 2 - tw2 / 2, h / 2 + 2, 16, (Color){ 200, 200, 230, 150 });
+    }
+
+    /* countdown */
+    if (!g->audio_started) {
+        double rem = LEAD_IN + g->song_time;
+        int n = (int)rem + 1;
+        if (n > 0 && n <= 3) {
+            char nb[8];
+            snprintf(nb, sizeof(nb), "%d", n);
+            int fs = 80;
+            int tw = text_measure(nb, fs);
+            text_draw(nb, w / 2 - tw / 2, h / 2 - 60, fs, RAYWHITE);
+        }
+    }
+}
+
+static void draw_game(GameState *g, float dt)
+{
+    (void)dt;
+    draw_background(g);
+    draw_highway();
+    draw_notes(g);
+    draw_receptors(g);
+    draw_fx(g);
+    draw_hud(g);
+}
+
+static void draw_pause_overlay(GameState *g)
+{
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    DrawRectangle(0, 0, w, h, (Color){ 8, 8, 14, 190 });
+    const char *title = "PAUSA";
+    int fs = 42;
+    text_draw(title, w / 2 - text_measure(title, fs) / 2, h / 2 - 140, fs, RAYWHITE);
+
+    const char *items[3] = { "Continuar", "Reiniciar", "Salir al menu" };
+    for (int i = 0; i < 3; i++) {
+        Color c = i == g->pause_sel ? (Color){ 150, 110, 255, 255 } : (Color){ 190, 190, 210, 160 };
+        int ifs = 26;
+        int tw = text_measure(items[i], ifs);
+        if (i == g->pause_sel) DrawRectangle(w / 2 - tw / 2 - 18, h / 2 - 40 + i * 52 - 6, tw + 36, ifs + 12, (Color){ 150, 110, 255, 40 });
+        text_draw(items[i], w / 2 - tw / 2, h / 2 - 40 + i * 52, ifs, c);
+    }
+    const char *hint = "ESC continuar  |  +/- velocidad  |  1/2 offset";
+    int hw = text_measure(hint, 15);
+    text_draw(hint, w / 2 - hw / 2, h - 60, 15, (Color){ 170, 170, 200, 140 });
+}

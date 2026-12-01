@@ -1,0 +1,49 @@
+/* util.h - config, scores, song discovery, paths */
+#ifndef MUSI_UTIL_H
+#define MUSI_UTIL_H
+
+#include <stdbool.h>
+#include "analysis.h"
+
+typedef struct {
+    int   offset_ms;      /* audio latency compensation */
+    int   scroll_speed;   /* 1..10 */
+    float volume;         /* 0..1 */
+    Difficulty difficulty;
+    char  music_dir[512];
+} Config;
+
+typedef struct {
+    char  key[1024];      /* "path|difficulty" */
+    int   score;
+    float accuracy;
+    int   max_combo;
+    int   rank;           /* 0=SS 1=S 2=A 3=B 4=C 5=D */
+} BestScore;
+
+void config_load(Config *c);
+void config_save(const Config *c);
+
+void scores_init(void);
+void scores_shutdown(void);
+const BestScore *scores_find(const char *path, Difficulty d);
+void scores_record(const char *path, Difficulty d, int score, float acc, int max_combo, int rank);
+
+/* List audio files (m4a, mp3, flac, ogg, wav, aac, opus, wma, aiff) in dir.
+ * Caller frees each string and the array. */
+char **list_songs(const char *dir, int *out_count);
+bool   is_audio_file(const char *name);
+
+/* Cache path for an analyzed song: <cache>/musi/<hash>.chart */
+char *chart_cache_path(const char *song_path, Difficulty d);
+/* user dirs (allocated) */
+char *user_config_dir(void);
+char *user_cache_dir(void);
+char *user_data_dir(void);
+char *make_temp_path(const char *prefix);
+
+/* utils */
+unsigned long long fnv1a(const char *s);
+char *str_dup(const char *s);
+
+#endif

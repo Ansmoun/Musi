@@ -1,0 +1,117 @@
+# Musi
+
+Juego de ritmo para Linux donde **tú pones la música**: arrastra tus canciones
+(M4A/AAC, MP3, FLAC, OGG, WAV, OPUS...) y Musi genera los pasos automáticamente
+para que juegues tu propia biblioteca.
+
+Hecho en C con [raylib 6](https://www.raylib.com). Un solo binario, sin
+instaladores.
+
+![gameplay](https://img.shields.io/badge/hecho%20con-raylib%206-red)
+
+## Características
+
+- **Generación automática de charts**: detección de onsets por flujo espectral
+  (FFT), estimación de BPM por autocorrelación y cuantización a la rejilla de
+  semicorcheas. Las notas se asignan a 4 carriles según el contenido
+  espectral del golpe (graves a la izquierda, agudos a la derecha).
+- **Formatos**: WAV se decodifica de forma nativa; cualquier otro formato
+  pasa por `ffmpeg` (incluye M4A/AAC, el motivo de este proyecto).
+- **4 dificultades** (EASY a EXPERT) generadas del mismo análisis: cambian la
+  densidad de notas y el mínimo intervalo entre golpes.
+- **Juicios** PERFECT / GREAT / GOOD / MISS, combo, puntuación sobre 1.000.000,
+  precisión y rango SS–D.
+- **Pulido**: highway con glow, partículas y anillos al acertar, fondo que
+  pulsa con los graves de la canción, pausa, pantalla de resultados y
+  récords por canción+dificultad persistidos.
+- **Caché de análisis**: cada canción/dificultad se analiza una sola vez
+  (en `~/.cache/musi`), el siguiente intento arranca al instante.
+- **Offset de audio** calibrable en vivo y velocidad de scroll ajustable
+  durante la partida.
+
+## Requisitos
+
+- Linux
+- `gcc` o `clang` y `make`
+- [raylib](https://github.com/raysan5/raylib) 5.5+ (probado con 6.x)
+- `ffmpeg` en el PATH — necesario para M4A/MP3/FLAC/OGG
+  (`sudo apt install ffmpeg`)
+
+## Compilar
+
+```bash
+make            # binario en build/musi
+make test       # tests de análisis, decodificación y persistencia
+```
+
+Si raylib no está en tu distro, compílalo así:
+
+```bash
+git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib
+cd raylib/src && make PLATFORM=PLATFORM_DESKTOP
+sudo make install
+```
+
+## Jugar
+
+```bash
+./build/musi                # busca canciones en ./music
+./build/musi ~/Música       # o la carpeta que quieras
+```
+
+También puedes **arrastrar canciones** (o una carpeta) sobre la ventana.
+
+### Controles
+
+| Tecla | Acción |
+|---|---|
+| `D` `F` `J` `K` (o flechas) | Golpear nota del carril |
+| `↑` `↓` | Navegar menús / pausa |
+| `←` `→` | Cambiar dificultad (navegador y opciones) |
+| `ENTER` | Seleccionar / reintentar |
+| `ESC` | Atrás / pausa |
+| `O` | Opciones (offset, velocidad, volumen) |
+| `R` | Refrescar carpeta / reiniciar en pausa |
+| `1` `2` | Ajustar offset de audio en vivo (−/+ 5 ms) |
+| `-` `=` | Velocidad de scroll en vivo |
+
+Si las notas te suenan "atrasadas" respecto a lo que ves, sube el offset;
+si las notas llegan antes de que suenen, bájalo.
+
+## Cómo funciona el generador
+
+1. La pista se pasa a mono y se calcula un **flujo espectral** (FFT de 1024
+   puntos, hop de 256): suma de incrementos positivos de magnitud logarítmica.
+2. Los picos del flujo sobre un umbral adaptativo (mediana local) son los
+   **onsets**, con precisión de ~12 ms.
+3. El **BPM** sale de la autocorrelación del envolvente de energía, con
+   soporte armónico (tempo doble/mitad) y plegado al rango 85–170.
+4. Cada onset se **cuantiza** a la rejilla de semicorcheas si está a menos de
+   45 ms de ella; la fase de la rejilla se estima maximizando la alineación
+   ponderada de los onsets.
+5. El **carril** se elige con la energía por bandas del golpe (graves/medios/
+   agudos) evitando repeticiones incómodas.
+6. La dificultad filtra por percentil de fuerza e intervalo mínimo entre
+   notas.
+
+## Estructura
+
+```
+src/
+├── main.c        arranque y bucle principal
+├── ui.c          título, navegador, opciones, análisis y resultados
+├── game.c        gameplay: juicios, combo, partículas, highway
+├── audio.c       decodificador WAV nativo + ffmpeg + streaming
+├── analysis.c    FFT, onsets, BPM, fases, carriles, caché de charts
+├── util.c        configuración, récords, listado de canciones
+├── text.c        fuente embebida (Orbitron, SIL OFL)
+└── fontdata.h    bytes de la fuente
+assets/orbitron.ttf + OFL.txt
+tests/            tests sin ventana (análisis y decodificación)
+```
+
+## Licencias
+
+- Código: MIT (ver `LICENSE`).
+- Fuente [Orbitron](https://fonts.google.com/specimen/Orbitron): SIL Open Font
+  License 1.1 (ver `assets/OFL.txt`).

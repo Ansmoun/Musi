@@ -1,0 +1,297 @@
+/* util.c - config, scores, song discovery, paths */
+#include "util.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <dirent.h>
+
+/* ------------------------------ paths ------------------------------ */
+
+static void mkdir_p(const char *path)
+{
+    char tmp[1024];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') { *p = 0; mkdir(tmp, 0755); *p = '/'; }
+    }
+    mkdir(tmp, 0755);
+}
+
+char *user_config_dir(void)
+{
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    char base[512];
+    if (xdg && *xdg) snprintf(base, sizeof(base), "%s/musi", xdg);
+    else {
+        const char *home = getenv("HOME");
+        if (!home) return NULL;
+        snprintf(base, sizeof(base), "%s/.config/musi", home);
+    }
+    mkdir_p(base);
+    return str_dup(base);
+}
+
+char *user_cache_dir(void)
+{
+    const char *xdg = getenv("XDG_CACHE_HOME");
+    char base[512];
+    if (xdg && *xdg) snprintf(base, sizeof(base), "%s/musi", xdg);
+    else {
+        const char *home = getenv("HOME");
+        if (!home) return NULL;
+        snprintf(base, sizeof(base), "%s/.cache/musi", home);
+    }
+    mkdir_p(base);
+    return str_dup(base);
+}
+
+char *user_data_dir(void)
+{
+    const char *xdg = getenv("XDG_DATA_HOME");
+    char base[512];
+    if (xdg && *xdg) snprintf(base, sizeof(base), "%s/musi", xdg);
+    else {
+        const char *home = getenv("HOME");
+        if (!home) return NULL;
+        snprintf(base, sizeof(base), "%s/.local/share/musi", home);
+    }
+    mkdir_p(base);
+    return str_dup(base);
+}
+
+char *make_temp_path(const char *prefix)
+{
+    char *tmp = getenv("TMPDIR");
+    static char buf[1024];
+    snprintf(buf, sizeof(buf), "%s/%s-%d-%d.tmp", tmp && *tmp ? tmp : "/tmp",
+             prefix, (int)getpid(), (int)(fnv1a(prefix) & 0xffff));
+    return buf;
+}
+
+unsigned long long fnv1a(const char *s)
+{
+    unsigned long long h = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        h ^= *p;
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+char *str_dup(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *d = malloc(n);
+    if (d) memcpy(d, s, n);
+    return d;
+}
+
+/* ------------------------------ config ------------------------------ */
+
+void config_load(Config *c)
+{
+    memset(c, 0, sizeof(*c));
+    c->offset_ms = 0;
+    c->scroll_speed = 5;
+    c->volume = 0.8f;
+    c->difficulty = DIFF_NORMAL;
+    snprintf(c->music_dir, sizeof(c->music_dir), "music");
+
+    char *dir = user_config_dir();
+    if (!dir) return;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/config.ini", dir);
+    FILE *f = fopen(path, "r");
+    free(dir);
+    if (!f) return;
+    char line[1024];
+    while (fgets(line, sizeof(line), f)) {
+        char key[64] = { 0 }, val[512] = { 0 };
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        snprintf(key, sizeof(key), "%.63s", line);
+        snprintf(val, sizeof(val), "%s", eq + 1);
+        val[strcspn(val, "\r\n")] = 0;
+        if (!strcmp(key, "offset_ms"))          c->offset_ms = atoi(val);
+        else if (!strcmp(key, "scroll_speed"))  c->scroll_speed = atoi(val);
+        else if (!strcmp(key, "volume"))        c->volume = (float)atof(val);
+        else if (!strcmp(key, "difficulty"))    c->difficulty = atoi(val);
+        else if (!strcmp(key, "music_dir"))     snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
+    }
+    fclose(f);
+    if (c->scroll_speed < 1) c->scroll_speed = 1;
+    if (c->scroll_speed > 10) c->scroll_speed = 10;
+    if (c->volume < 0.0f) c->volume = 0.0f;
+    if (c->volume > 1.0f) c->volume = 1.0f;
+    if (c->difficulty < 0 || c->difficulty >= DIFF_COUNT) c->difficulty = DIFF_NORMAL;
+}
+
+void config_save(const Config *c)
+{
+    char *dir = user_config_dir();
+    if (!dir) return;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/config.ini", dir);
+    FILE *f = fopen(path, "w");
+    if (!f) { free(dir); return; }
+    fprintf(f, "offset_ms=%d\n", c->offset_ms);
+    fprintf(f, "scroll_speed=%d\n", c->scroll_speed);
+    fprintf(f, "volume=%g\n", c->volume);
+    fprintf(f, "difficulty=%d\n", (int)c->difficulty);
+    fprintf(f, "music_dir=%s\n", c->music_dir);
+    fclose(f);
+    free(dir);
+}
+
+/* ------------------------------ scores ------------------------------ */
+
+static BestScore *g_scores = NULL;
+static int g_score_count = 0, g_score_cap = 0;
+
+void scores_init(void)
+{
+    char *dir = user_data_dir();
+    if (!dir) return;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/scores.db", dir);
+    free(dir);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[2048];
+    while (fgets(line, sizeof(line), f)) {
+        char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+        char *p1 = strchr(line, '|'); if (!p1) continue;
+        char *p2 = strchr(p1 + 1, '|'); if (!p2) continue;
+        char *p3 = strchr(p2 + 1, '|'); if (!p3) continue;
+        char *p4 = strchr(p3 + 1, '|'); if (!p4) continue;
+        char *p5 = strchr(p4 + 1, '|'); if (!p5) continue;
+        if (g_score_count == g_score_cap) {
+            g_score_cap = g_score_cap ? g_score_cap * 2 : 64;
+            g_scores = realloc(g_scores, sizeof(BestScore) * g_score_cap);
+        }
+        BestScore *b = &g_scores[g_score_count++];
+        *p1 = *p2 = *p3 = *p4 = *p5 = 0;
+        snprintf(b->key, sizeof(b->key), "%.1000s|%s", line, p1 + 1);
+        b->score = atoi(p2 + 1);
+        b->accuracy = (float)atof(p3 + 1);
+        b->max_combo = atoi(p4 + 1);
+        b->rank = atoi(p5 + 1);
+    }
+    fclose(f);
+}
+
+void scores_shutdown(void)
+{
+    free(g_scores);
+    g_scores = NULL;
+    g_score_count = g_score_cap = 0;
+}
+
+const BestScore *scores_find(const char *path, Difficulty d)
+{
+    char key[1024];
+    snprintf(key, sizeof(key), "%s|%d", path, (int)d);
+    for (int i = 0; i < g_score_count; i++)
+        if (!strcmp(g_scores[i].key, key)) return &g_scores[i];
+    return NULL;
+}
+
+void scores_record(const char *path, Difficulty d, int score, float acc, int max_combo, int rank)
+{
+    BestScore *b = (BestScore *)scores_find(path, d);
+    if (b) {
+        if (score <= b->score) return;
+        b->score = score;
+        b->accuracy = acc;
+        b->max_combo = max_combo;
+        b->rank = rank;
+    } else {
+        if (g_score_count == g_score_cap) {
+            g_score_cap = g_score_cap ? g_score_cap * 2 : 64;
+            g_scores = realloc(g_scores, sizeof(BestScore) * g_score_cap);
+        }
+        b = &g_scores[g_score_count++];
+        snprintf(b->key, sizeof(b->key), "%s|%d", path, (int)d);
+        b->score = score;
+        b->accuracy = acc;
+        b->max_combo = max_combo;
+        b->rank = rank;
+    }
+    char *dir = user_data_dir();
+    if (!dir) return;
+    char fpath[1024];
+    snprintf(fpath, sizeof(fpath), "%s/scores.db", dir);
+    free(dir);
+    FILE *f = fopen(fpath, "w");
+    if (!f) return;
+    for (int i = 0; i < g_score_count; i++)
+        fprintf(f, "%s|%d|%g|%d|%d\n", g_scores[i].key, g_scores[i].score,
+                g_scores[i].accuracy, g_scores[i].max_combo, g_scores[i].rank);
+    fclose(f);
+}
+
+/* ------------------------------ songs ------------------------------ */
+
+static const char *AUDIO_EXTS[] = {
+    ".m4a", ".mp3", ".flac", ".ogg", ".oga", ".wav", ".aac", ".opus",
+    ".wma", ".aiff", ".aif", ".mp4", ".alac", NULL
+};
+
+bool is_audio_file(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    if (!dot) return false;
+    for (int i = 0; AUDIO_EXTS[i]; i++)
+        if (!strcasecmp(dot, AUDIO_EXTS[i])) return true;
+    return false;
+}
+
+static int cmp_str(const void *a, const void *b)
+{
+    return strcasecmp(*(const char **)a, *(const char **)b);
+}
+
+char **list_songs(const char *dir, int *out_count)
+{
+    *out_count = 0;
+    DIR *d = opendir(dir);
+    if (!d) return NULL;
+    int cap = 32, count = 0;
+    char **list = malloc(sizeof(char *) * cap);
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (!is_audio_file(e->d_name)) continue;
+        char full[1024];
+        snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (count == cap) { cap *= 2; list = realloc(list, sizeof(char *) * cap); }
+        list[count++] = str_dup(full);
+    }
+    closedir(d);
+    qsort(list, count, sizeof(char *), cmp_str);
+    *out_count = count;
+    return list;
+}
+
+char *chart_cache_path(const char *song_path, Difficulty d)
+{
+    char key[2048];
+    struct stat st;
+    unsigned long long sz = 0;
+    if (stat(song_path, &st) == 0) sz = (unsigned long long)st.st_size;
+    snprintf(key, sizeof(key), "%s|%llu|%d", song_path, sz, (int)d);
+    char *cache = user_cache_dir();
+    if (!cache) return NULL;
+    char *out = malloc(1024);
+    snprintf(out, 1024, "%s/%016llx.chart", cache, fnv1a(key));
+    free(cache);
+    return out;
+}

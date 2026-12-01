@@ -1,0 +1,465 @@
+/* analysis.c - spectral-flux onset detection, BPM estimation, lane assignment */
+#include "analysis.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+#define FFT_SIZE 1024
+#define HOP      256
+#define BINS     (FFT_SIZE / 2)
+#define MAX_LANES 4
+
+/* difficulty tuning */
+static const float DIFF_MIN_GAP[DIFF_COUNT]  = { 0.26f, 0.17f, 0.115f, 0.085f };
+static const float DIFF_KEEP[DIFF_COUNT]     = { 0.35f, 0.62f, 0.82f, 1.00f };
+
+/* ------------------------------ FFT (radix-2) ------------------------------ */
+
+typedef struct {
+    int    size;
+    float *re, *im;   /* scratch */
+    int   *rev;       /* bit-reversal table */
+    float *cos, *sin; /* twiddle tables per stage size */
+} Fft;
+
+static Fft *fft_new(int size)
+{
+    Fft *f = calloc(1, sizeof(Fft));
+    f->size = size;
+    f->re = malloc(sizeof(float) * size);
+    f->im = malloc(sizeof(float) * size);
+    f->rev = malloc(sizeof(int) * size);
+    int bits = 0;
+    while ((1 << bits) < size) bits++;
+    for (int i = 0; i < size; i++) {
+        int r = 0;
+        for (int b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+        f->rev[i] = r;
+    }
+    f->cos = malloc(sizeof(float) * size / 2);
+    f->sin = malloc(sizeof(float) * size / 2);
+    for (int i = 0; i < size / 2; i++) {
+        f->cos[i] = cosf(-2.0f * (float)M_PI * i / size);
+        f->sin[i] = sinf(-2.0f * (float)M_PI * i / size);
+    }
+    return f;
+}
+
+static void fft_run(Fft *f, const float *in)
+{
+    int n = f->size;
+    for (int i = 0; i < n; i++) { f->re[i] = in[f->rev[i]]; f->im[i] = 0.0f; }
+    for (int len = 2; len <= n; len <<= 1) {
+        int step = n / len;
+        int half = len / 2;
+        for (int i = 0; i < n; i += len) {
+            for (int j = 0; j < half; j++) {
+                int tw = j * step;
+                float wr = f->cos[tw], wi = f->sin[tw];
+                float ur = f->re[i + j],  ui = f->im[i + j];
+                float vr = f->re[i + j + half] * wr - f->im[i + j + half] * wi;
+                float vi = f->re[i + j + half] * wi + f->im[i + j + half] * wr;
+                f->re[i + j] = ur + vr;
+                f->im[i + j] = ui + vi;
+                f->re[i + j + half] = ur - vr;
+                f->im[i + j + half] = ui - vi;
+            }
+        }
+    }
+}
+
+static void fft_free(Fft *f)
+{
+    if (!f) return;
+    free(f->re); free(f->im); free(f->rev); free(f->cos); free(f->sin);
+    free(f);
+}
+
+/* ------------------------------ helpers ------------------------------ */
+
+static float *hann_window(int size)
+{
+    float *w = malloc(sizeof(float) * size);
+    for (int i = 0; i < size; i++)
+        w[i] = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * i / (size - 1)));
+    return w;
+}
+
+static int cmp_float(const void *a, const void *b)
+{
+    float x = *(const float *)a, y = *(const float *)b;
+    return (x > y) - (x < y);
+}
+
+static float median_of(const float *v, int lo, int hi, float *scratch)
+{
+    int n = hi - lo;
+    if (n <= 0) return 0.0f;
+    memcpy(scratch, v + lo, sizeof(float) * n);
+    qsort(scratch, n, sizeof(float), cmp_float);
+    return scratch[n / 2];
+}
+
+/* ------------------------------ analysis ------------------------------ */
+
+typedef struct {
+    int    count;
+    int   *frame;      /* onset frame index */
+    float *time;
+    float *strength;
+    float *bass, *mid, *high; /* band energy at onset */
+    int   *lane;
+} Onsets;
+
+static void onsets_free(Onsets *o)
+{
+    if (!o) return;
+    free(o->frame); free(o->time); free(o->strength);
+    free(o->bass); free(o->mid); free(o->high); free(o->lane);
+    free(o);
+}
+
+/* One pass over the signal: spectral flux + band energies. */
+static Onsets *detect_onsets(const float *mono, int sample_rate, long frame_count,
+                             float **out_pulse, int *out_pulse_count)
+{
+    Fft *fft = fft_new(FFT_SIZE);
+    float *win = hann_window(FFT_SIZE);
+    long nframes = frame_count > FFT_SIZE ? (frame_count - FFT_SIZE) / HOP : 0;
+    if (nframes < 8) { fft_free(fft); free(win); return NULL; }
+
+    float *frame = malloc(sizeof(float) * FFT_SIZE);
+    float *prev  = calloc(BINS, sizeof(float));
+    float *flux  = calloc(nframes, sizeof(float));
+    float *bass  = calloc(nframes, sizeof(float));
+    float *mid   = calloc(nframes, sizeof(float));
+    float *high  = calloc(nframes, sizeof(float));
+
+    /* band bin edges for a 44100 Hz signal */
+    int bin_bass_end = (int)(180.0f  * FFT_SIZE / sample_rate);
+    int bin_mid_end  = (int)(2000.0f * FFT_SIZE / sample_rate);
+    if (bin_bass_end < 2) bin_bass_end = 2;
+    if (bin_mid_end <= bin_bass_end + 2) bin_mid_end = bin_bass_end + 2;
+    if (bin_mid_end >= BINS) bin_mid_end = BINS - 1;
+
+    for (long n = 0; n < nframes; n++) {
+        const float *src = mono + n * HOP;
+        for (int i = 0; i < FFT_SIZE; i++) frame[i] = src[i] * win[i];
+        fft_run(fft, frame);
+
+        float fl = 0.0f, eb = 0.0f, em = 0.0f, eh = 0.0f;
+        for (int k = 1; k < BINS; k++) {
+            float re = fft->re[k], im = fft->im[k];
+            float mag = sqrtf(re * re + im * im);
+            float lm = logf(1.0f + 100.0f * mag);
+            float d = lm - prev[k];
+            if (d > 0.0f) fl += d;
+            prev[k] = lm;
+            if (k < bin_bass_end)      eb += mag;
+            else if (k < bin_mid_end)  em += mag;
+            else                       eh += mag;
+        }
+        flux[n] = fl;
+        bass[n] = eb; mid[n] = em; high[n] = eh;
+    }
+    fft_free(fft); free(win); free(frame); free(prev);
+
+    /* normalize flux to 0..1 */
+    float fmax = 0.0f;
+    for (long n = 0; n < nframes; n++) if (flux[n] > fmax) fmax = flux[n];
+    if (fmax > 1e-9f) {
+        float inv = 1.0f / fmax;
+        for (long n = 0; n < nframes; n++) flux[n] *= inv;
+    }
+
+    /* normalize band energies (per-track scale) */
+    float bmax = 1e-9f, mmax = 1e-9f, hmax = 1e-9f;
+    for (long n = 0; n < nframes; n++) {
+        if (bass[n] > bmax) bmax = bass[n];
+        if (mid[n]  > mmax) mmax = mid[n];
+        if (high[n] > hmax) hmax = high[n];
+    }
+    for (long n = 0; n < nframes; n++) {
+        bass[n] /= bmax; mid[n] /= mmax; high[n] /= hmax;
+    }
+
+    /* bass-energy pulse envelope, decimated to ~21.5 Hz, smoothed */
+    int dec = 8;
+    int pc = (int)(nframes / dec);
+    float *pulse = malloc(sizeof(float) * (pc > 0 ? pc : 1));
+    float sm = 0.0f;
+    for (int i = 0; i < pc; i++) {
+        float acc = 0.0f;
+        for (int j = 0; j < dec; j++) acc += bass[i * dec + j];
+        float v = acc / dec;
+        sm += (v - sm) * 0.5f;
+        pulse[i] = sm;
+    }
+
+    /* adaptive threshold + peak picking */
+    int win_rad = 16;                       /* ~0.19 s of context */
+    float *scratch = malloc(sizeof(float) * (2 * win_rad + 1));
+    int cap = 4096;
+    Onsets *o = calloc(1, sizeof(Onsets));
+    o->frame    = malloc(sizeof(int) * cap);
+    o->time     = malloc(sizeof(float) * cap);
+    o->strength = malloc(sizeof(float) * cap);
+    o->bass     = malloc(sizeof(float) * cap);
+    o->mid      = malloc(sizeof(float) * cap);
+    o->high     = malloc(sizeof(float) * cap);
+    o->lane     = malloc(sizeof(int) * cap);
+
+    int min_gap_frames = (int)(0.045f * sample_rate / HOP);
+    long last = -1000000;
+    for (long n = 2; n < nframes - 2; n++) {
+        if (flux[n] < flux[n - 1] || flux[n] < flux[n + 1]) continue;
+        if (n - last < min_gap_frames) continue;
+        long lo = n - win_rad; if (lo < 0) lo = 0;
+        long hi = n + win_rad; if (hi > nframes) hi = nframes;
+        float thr = median_of(flux, lo, hi, scratch) * 1.6f + 0.035f;
+        if (flux[n] <= thr) continue;
+        if (o->count == cap) {
+            cap *= 2;
+            o->frame    = realloc(o->frame,    sizeof(int) * cap);
+            o->time     = realloc(o->time,     sizeof(float) * cap);
+            o->strength = realloc(o->strength, sizeof(float) * cap);
+            o->bass     = realloc(o->bass,     sizeof(float) * cap);
+            o->mid      = realloc(o->mid,      sizeof(float) * cap);
+            o->high     = realloc(o->high,     sizeof(float) * cap);
+            o->lane     = realloc(o->lane,     sizeof(int) * cap);
+        }
+        int idx = o->count++;
+        o->frame[idx]    = (int)n;
+        o->time[idx]     = (float)(n * HOP) / sample_rate + 0.006f;
+        o->strength[idx] = flux[n] - thr;
+        o->bass[idx]     = bass[n];
+        o->mid[idx]      = mid[n];
+        o->high[idx]     = high[n];
+        last = n;
+    }
+    free(scratch); free(flux); free(bass); free(mid); free(high);
+
+    *out_pulse = pulse; *out_pulse_count = pc;
+    return o;
+}
+
+/* Estimate BPM by autocorrelation of the onset-strength signal, folded to [85,170). */
+static float estimate_bpm(const float *mono, int sample_rate, long frame_count)
+{
+    long nframes = frame_count > FFT_SIZE ? (frame_count - FFT_SIZE) / HOP : 0;
+    if (nframes < 64) return 120.0f;
+
+    /* cheap energy envelope at HOP resolution */
+    float *env = calloc(nframes, sizeof(float));
+    for (long n = 0; n < nframes; n++) {
+        float acc = 0.0f;
+        for (int j = 0; j < HOP; j++) acc += mono[n * HOP + j] * mono[n * HOP + j];
+        env[n] = sqrtf(acc / HOP);
+    }
+    float mean = 0.0f;
+    for (long n = 0; n < nframes; n++) mean += env[n];
+    mean /= nframes;
+    for (long n = 0; n < nframes; n++) env[n] -= mean;
+
+    float best_bpm = 120.0f, best_score = -1e30f;
+    for (float bpm = 60.0f; bpm <= 200.0f; bpm += 0.25f) {
+        long lag = (long)(60.0f * sample_rate / (bpm * HOP));
+        if (lag < 8 || lag >= nframes / 2) continue;
+        float ac = 0.0f;
+        long lim = nframes - lag;
+        for (long n = 0; n < lim; n += 2) ac += env[n] * env[n + lag];
+        float score = ac / lim;
+        /* harmonic support: half and double tempo */
+        long lag2 = lag * 2, lagh = lag / 2;
+        if (lag2 < nframes / 2) {
+            float ac2 = 0.0f;
+            long lim2 = nframes - lag2;
+            for (long n = 0; n < lim2; n += 4) ac2 += env[n] * env[n + lag2];
+            score += 0.5f * ac2 / lim2;
+        }
+        if (lagh >= 8) {
+            float ach = 0.0f;
+            long limh = nframes - lagh;
+            for (long n = 0; n < limh; n += 4) ach += env[n] * env[n + lagh];
+            score += 0.25f * ach / limh;
+        }
+        /* prefer the 85-170 range */
+        float b = bpm;
+        while (b < 85.0f)  b *= 2.0f;
+        while (b >= 170.0f) b /= 2.0f;
+        if (b < 85.0f || b >= 170.0f) score *= 0.9f;
+        if (score > best_score) { best_score = score; best_bpm = b; }
+    }
+    free(env);
+    return best_bpm;
+}
+
+static void estimate_phase(const Onsets *o, float beat_len, float *out_phase, float *out_grid)
+{
+    /* estimate phase on the 8th-note grid (more stable), snap to 16ths later */
+    float grid = beat_len / 2.0f;
+    if (grid < 0.06f) grid = 0.06f;
+    float best_phase = 0.0f, best_score = -1e30f;
+    int steps = 64;
+    for (int s = 0; s < steps; s++) {
+        float phase = grid * s / steps;
+        float score = 0.0f;
+        for (int i = 0; i < o->count; i++) {
+            float d = fmodf(o->time[i] - phase, grid);
+            if (d < 0) d += grid;
+            if (d > grid / 2) d -= grid;
+            float ad = fabsf(d);
+            if (ad < 0.045f) score += o->strength[i] * (1.0f - ad / 0.045f);
+        }
+        if (score > best_score) { best_score = score; best_phase = phase; }
+    }
+    *out_phase = best_phase;
+    *out_grid = beat_len / 4.0f; /* snapping grid: 16ths */
+}
+
+static void assign_lanes(Onsets *o)
+{
+    int prev_lane = -1;
+    int alt = 0;
+    for (int i = 0; i < o->count; i++) {
+        float b = o->bass[i], m = o->mid[i], h = o->high[i];
+        int lo, hi;
+        if (b >= m && b >= h)      { lo = 0; hi = 1; }
+        else if (m >= b && m >= h) { lo = 1; hi = 2; }
+        else                       { lo = 2; hi = 3; }
+        int lane = (alt = !alt) ? lo : hi;
+        if (lane == prev_lane) lane = (lane == lo) ? hi : lo;
+        if (lane == prev_lane) lane = (lane + 1) % MAX_LANES; /* safety */
+        o->lane[i] = lane;
+        prev_lane = lane;
+    }
+}
+
+Chart *analysis_generate(const float *mono, int sample_rate, long frame_count, Difficulty diff)
+{
+    if (!mono || frame_count < sample_rate / 2) return NULL;
+
+    float *pulse = NULL; int pulse_count = 0;
+    Onsets *o = detect_onsets(mono, sample_rate, frame_count, &pulse, &pulse_count);
+    if (!o) { free(pulse); return NULL; }
+
+    float bpm = estimate_bpm(mono, sample_rate, frame_count);
+    float beat_len = 60.0f / bpm;
+    float phase = 0.0f, grid = beat_len / 4.0f;
+    estimate_phase(o, beat_len, &phase, &grid);
+
+    /* snap onsets to the 16th-note grid when close */
+    for (int i = 0; i < o->count; i++) {
+        float k = floorf((o->time[i] - phase) / grid + 0.5f);
+        float snapped = phase + k * grid;
+        if (snapped > 0 && fabsf(snapped - o->time[i]) < 0.045f) o->time[i] = snapped;
+    }
+
+    /* difficulty filter: strength percentile + min gap */
+    float *sorted = malloc(sizeof(float) * (o->count > 0 ? o->count : 1));
+    for (int i = 0; i < o->count; i++) sorted[i] = o->strength[i];
+    qsort(sorted, o->count, sizeof(float), cmp_float);
+    float keep_thr = sorted[(int)(o->count * (1.0f - DIFF_KEEP[diff]))];
+    free(sorted);
+
+    float min_gap = DIFF_MIN_GAP[diff];
+    assign_lanes(o);
+
+    Chart *c = calloc(1, sizeof(Chart));
+    c->notes = malloc(sizeof(ChartNote) * (o->count > 0 ? o->count : 1));
+    float last_time = -10.0f;
+    int last_lane = -1;
+    for (int i = 0; i < o->count; i++) {
+        if (o->strength[i] < keep_thr) continue;
+        if (o->time[i] - last_time < min_gap && o->frame[i] == last_lane) continue;
+        if (o->time[i] - last_time < min_gap * 0.55f) continue;
+        c->notes[c->count].time = o->time[i];
+        c->notes[c->count].lane = o->lane[i];
+        c->notes[c->count].strength = o->strength[i];
+        last_time = o->time[i];
+        last_lane = o->frame[i];
+        c->count++;
+    }
+    c->bpm = bpm;
+    c->duration = (float)frame_count / sample_rate;
+    c->sample_rate = sample_rate;
+    c->pulse = pulse;
+    c->pulse_count = pulse_count;
+    c->pulse_rate = (float)sample_rate / (HOP * 8);
+
+    onsets_free(o);
+    return c;
+}
+
+void chart_free(Chart *c)
+{
+    if (!c) return;
+    free(c->notes); free(c->pulse); free(c);
+}
+
+const char *difficulty_name(Difficulty d)
+{
+    switch (d) {
+    case DIFF_EASY:   return "EASY";
+    case DIFF_NORMAL: return "NORMAL";
+    case DIFF_HARD:   return "HARD";
+    case DIFF_EXPERT: return "EXPERT";
+    default:          return "?";
+    }
+}
+
+/* ------------------------------ cache ------------------------------ */
+
+bool chart_save(const Chart *c, const char *path)
+{
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
+    fprintf(f, "musichart 1\nbpm %g\nduration %g\nsamplerate %d\n",
+            c->bpm, c->duration, c->sample_rate);
+    fprintf(f, "pulserate %g\npulse %d\n", c->pulse_rate, c->pulse_count);
+    for (int i = 0; i < c->pulse_count; i++) fprintf(f, "%g ", c->pulse[i]);
+    fprintf(f, "\nnotes %d\n", c->count);
+    for (int i = 0; i < c->count; i++)
+        fprintf(f, "%g %d %g\n", c->notes[i].time, c->notes[i].lane, c->notes[i].strength);
+    fclose(f);
+    return true;
+}
+
+Chart *chart_load(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
+    char magic[32] = { 0 };
+    int ver = 0;
+    if (fscanf(f, "%31s %d", magic, &ver) != 2 || strcmp(magic, "musichart") != 0 || ver != 1) {
+        fclose(f); return NULL;
+    }
+    Chart *c = calloc(1, sizeof(Chart));
+    char key[32];
+    while (fscanf(f, "%31s", key) == 1) {
+        if (!strcmp(key, "bpm")) fscanf(f, "%f", &c->bpm);
+        else if (!strcmp(key, "duration")) fscanf(f, "%f", &c->duration);
+        else if (!strcmp(key, "samplerate")) fscanf(f, "%d", &c->sample_rate);
+        else if (!strcmp(key, "pulserate")) fscanf(f, "%f", &c->pulse_rate);
+        else if (!strcmp(key, "pulse")) {
+            fscanf(f, "%d", &c->pulse_count);
+            c->pulse = malloc(sizeof(float) * (c->pulse_count > 0 ? c->pulse_count : 1));
+            for (int i = 0; i < c->pulse_count; i++) fscanf(f, "%f", &c->pulse[i]);
+        }
+        else if (!strcmp(key, "notes")) {
+            fscanf(f, "%d", &c->count);
+            c->notes = malloc(sizeof(ChartNote) * (c->count > 0 ? c->count : 1));
+            for (int i = 0; i < c->count; i++)
+                fscanf(f, "%f %d %f", &c->notes[i].time, &c->notes[i].lane, &c->notes[i].strength);
+        }
+    }
+    fclose(f);
+    if (c->count <= 0 || c->sample_rate <= 0) { chart_free(c); return NULL; }
+    return c;
+}
