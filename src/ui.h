@@ -43,6 +43,9 @@ typedef struct {
     bool      menu_music_paused;
 
     float     title_time;
+    float     result_time;   /* animacion de la pantalla de resultados */
+    int       title_sel;     /* boton del titulo */
+    bool      quit_confirm;  /* dialogo de salida en el titulo */
     float     error_hold;
 } App;
 

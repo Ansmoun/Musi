@@ -16,6 +16,14 @@ static const char *SFX_FILE[SFX_COUNT] = {
 static Sound g_sfx[SFX_COUNT];
 static bool g_loaded[SFX_COUNT];
 static bool g_inited = false;
+static float g_master = 0.8f;
+
+void sfx_set_master(float volume)
+{
+    if (volume < 0.0f) volume = 0.0f;
+    if (volume > 1.0f) volume = 1.0f;
+    g_master = volume;
+}
 
 void sfx_init(void)
 {
@@ -43,6 +51,6 @@ void sfx_play(Sfx s, float volume)
     if (!g_loaded[s]) return;
     if (volume < 0.0f) volume = 0.0f;
     if (volume > 1.0f) volume = 1.0f;
-    SetSoundVolume(g_sfx[s], volume);
+    SetSoundVolume(g_sfx[s], volume * g_master);
     PlaySound(g_sfx[s]);
 }

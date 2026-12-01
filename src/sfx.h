@@ -16,6 +16,7 @@ typedef enum {
 } Sfx;
 
 void sfx_init(void);                 /* after InitAudioDevice */
+void sfx_set_master(float volume);   /* multiplicador global 0..1 */
 void sfx_shutdown(void);
 void sfx_play(Sfx s, float volume);  /* volume 0..1, no-op if not loaded */
 

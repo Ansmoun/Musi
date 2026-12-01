@@ -101,6 +101,8 @@ void config_load(Config *c)
     c->volume = 0.8f;
     c->difficulty = DIFF_NORMAL;
     c->key_mode = 1;
+    c->sfx_volume = 0.8f;
+    c->dim = 0.25f;
     snprintf(c->music_dir, sizeof(c->music_dir), "music");
 
     char *dir = user_config_dir();
@@ -124,6 +126,8 @@ void config_load(Config *c)
         else if (!strcmp(key, "volume"))        c->volume = (float)atof(val);
         else if (!strcmp(key, "difficulty"))    c->difficulty = atoi(val);
         else if (!strcmp(key, "key_mode"))      c->key_mode = atoi(val);
+        else if (!strcmp(key, "sfx_volume"))    c->sfx_volume = (float)atof(val);
+        else if (!strcmp(key, "dim"))           c->dim = (float)atof(val);
         else if (!strcmp(key, "music_dir"))     snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
     }
     fclose(f);
@@ -133,6 +137,10 @@ void config_load(Config *c)
     if (c->volume > 1.0f) c->volume = 1.0f;
     if (c->difficulty < 0 || c->difficulty >= DIFF_COUNT) c->difficulty = DIFF_NORMAL;
     if (c->key_mode < 0 || c->key_mode > 2) c->key_mode = 1;
+    if (c->sfx_volume < 0.0f) c->sfx_volume = 0.0f;
+    if (c->sfx_volume > 1.0f) c->sfx_volume = 1.0f;
+    if (c->dim < 0.0f) c->dim = 0.0f;
+    if (c->dim > 1.0f) c->dim = 1.0f;
 }
 
 int key_mode_lanes(int mode)
@@ -169,6 +177,8 @@ void config_save(const Config *c)
     fprintf(f, "volume=%g\n", c->volume);
     fprintf(f, "difficulty=%d\n", (int)c->difficulty);
     fprintf(f, "key_mode=%d\n", c->key_mode);
+    fprintf(f, "sfx_volume=%g\n", c->sfx_volume);
+    fprintf(f, "dim=%g\n", c->dim);
     fprintf(f, "music_dir=%s\n", c->music_dir);
     fclose(f);
     free(dir);

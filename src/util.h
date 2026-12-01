@@ -11,6 +11,8 @@ typedef struct {
     float volume;         /* 0..1 */
     Difficulty difficulty;
     int   key_mode;       /* 0 = 3K, 1 = 4K, 2 = 5K */
+    float sfx_volume;     /* 0..1 efectos (juicios y menus) */
+    float dim;            /* 0..1 oscurecer fondo en el juego */
     char  music_dir[512];
 } Config;
 

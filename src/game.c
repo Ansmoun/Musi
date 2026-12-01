@@ -28,6 +28,7 @@ static const Color JUDG_COLOR[4]  = {
     { 255, 205, 110, 255 },
     { 255,  95, 110, 255 }
 };
+static const Color GOLD_FX = { 255, 215, 100, 255 };
 static const Color LANE_COLOR[MAX_LANES] = {
     { 150, 110, 255, 255 },
     {  80, 200, 255, 255 },
@@ -104,8 +105,13 @@ struct GameState {
     Ring      rings[MAX_RINGS];
     int       ring_count;
 
+    float     err_hist[24];     /* delta de golpe en s (+ = tarde) */
+    int8_t    err_judg[24];
+    int       err_head, err_count;
+
     bool      paused;
     int       pause_sel;
+    int       pause_clicked;
     double    pause_wall;
     float     end_fade;
 };
@@ -199,9 +205,15 @@ static void update_fx(GameState *g, float dt)
 
 /* ------------------------------ judging ------------------------------ */
 
-static void apply_judgment(GameState *g, int note_idx, Judgment j)
+static void apply_judgment_d(GameState *g, int note_idx, Judgment j, float delta)
 {
     g->note_judged[note_idx] = (int8_t)(j + 1);
+    if (j != JUDG_MISS) {
+        g->err_hist[g->err_head] = delta;
+        g->err_judg[g->err_head] = (int8_t)j;
+        g->err_head = (g->err_head + 1) % 24;
+        if (g->err_count < 24) g->err_count++;
+    }
     g->counts[j]++;
     g->judged++;
     g->acc_weight += JUDG_WEIGHT[j];
@@ -213,6 +225,11 @@ static void apply_judgment(GameState *g, int note_idx, Judgment j)
         if (g->combo > g->max_combo) g->max_combo = g->combo;
         g->combo_pop = 1.0f;
         spawn_hit_fx(g, g->chart->notes[note_idx].lane, JUDG_COLOR[j]);
+        if (g->combo % 50 == 0) {
+            g->combo_pop = 1.8f;
+            for (int k = 0; k < 3; k++)
+                spawn_hit_fx(g, g->chart->notes[note_idx].lane, GOLD_FX);
+        }
     }
     g->last_judg = j;
     g->judge_timer = 0.8f;
@@ -222,6 +239,11 @@ static void apply_judgment(GameState *g, int note_idx, Judgment j)
                                  : SFX_MISS, 0.55f);
     if (j != JUDG_MISS)
         g->lane_flash[g->chart->notes[note_idx].lane] = 1.0f;
+}
+
+static void apply_judgment(GameState *g, int note_idx, Judgment j)
+{
+    apply_judgment_d(g, note_idx, j, 0.0f);
 }
 
 static void try_hit(GameState *g, int lane)
@@ -240,7 +262,7 @@ static void try_hit(GameState *g, int lane)
     Judgment j = best_abs <= PERFECT_WIN ? JUDG_PERFECT
                : best_abs <= GREAT_WIN   ? JUDG_GREAT
                :                           JUDG_GOOD;
-    apply_judgment(g, best, j);
+    apply_judgment_d(g, best, j, (float)(t - g->chart->notes[best].time));
 }
 
 static void check_misses(GameState *g)
@@ -338,11 +360,14 @@ GameStatus game_update(GameState *g)
     if (g->paused) {
         int n = 3;
         int prev_sel = g->pause_sel;
+        g->pause_clicked = 0;
         if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) g->pause_sel = (g->pause_sel + n - 1) % n;
         if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) g->pause_sel = (g->pause_sel + 1) % n;
         if (g->pause_sel != prev_sel) sfx_play(SFX_CLICK, 0.6f);
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
-            switch (g->pause_sel) {
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || g->pause_clicked > 0) {
+            int action = g->pause_clicked > 0 ? g->pause_clicked - 1 : g->pause_sel;
+            sfx_play(SFX_CONFIRM, 0.8f);
+            switch (action) {
             case 0:
                 g->paused = false;
                 if (!g->audio_started)
@@ -567,15 +592,43 @@ static void draw_hud(const GameState *g)
     }
 }
 
+static void draw_error_bar(const GameState *g)
+{
+    if (g->err_count == 0) return;
+    int w = GetScreenWidth();
+    float cy = (float)GetScreenHeight() - 16.0f;
+    float half = 160.0f;
+    float cx = (float)w / 2.0f;
+    Color line = { 255, 255, 255, 40 };
+    DrawLineEx((Vector2){ cx - half, cy }, (Vector2){ cx + half, cy }, 2.0f, line);
+    DrawLineEx((Vector2){ cx, cy - 7 }, (Vector2){ cx, cy + 7 }, 2.0f,
+               (Color){ 150, 110, 255, 130 });
+    for (int i = 0; i < g->err_count; i++) {
+        int idx = (g->err_head - 1 - i + 24 * 2) % 24;
+        float d = g->err_hist[idx];
+        if (d > GOOD_WIN) d = GOOD_WIN;
+        if (d < -GOOD_WIN) d = -GOOD_WIN;
+        Color c = JUDG_COLOR[g->err_judg[idx]];
+        c.a = (unsigned char)(220 * (1.0f - (float)i / 24.0f));
+        float x = cx + (d / GOOD_WIN) * half;
+        DrawRectangle((int)x - 1, (int)cy - 6, 3, 12, c);
+    }
+}
+
 static void draw_game(GameState *g, float dt)
 {
     (void)dt;
     draw_background(g);
+    if (g->cfg.dim > 0.0f) {
+        Color d = { 5, 4, 10, (unsigned char)(200.0f * g->cfg.dim) };
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), d);
+    }
     draw_highway(g->lanes);
     draw_notes(g);
     draw_receptors(g);
     draw_fx(g);
     draw_hud(g);
+    draw_error_bar(g);
 }
 
 static void draw_pause_overlay(GameState *g)
@@ -587,14 +640,27 @@ static void draw_pause_overlay(GameState *g)
     text_draw(title, w / 2 - text_measure(title, fs) / 2, h / 2 - 140, fs, RAYWHITE);
 
     const char *items[3] = { "Continuar", "Reiniciar", "Salir al menu" };
+    int prev_sel = g->pause_sel;
     for (int i = 0; i < 3; i++) {
-        Color c = i == g->pause_sel ? (Color){ 150, 110, 255, 255 } : (Color){ 190, 190, 210, 160 };
-        int ifs = 26;
+        Rectangle br = { (float)w / 2 - 170, (float)h / 2 - 66 + i * 64, 340, 50 };
+        Vector2 m = GetMousePosition();
+        bool hov = CheckCollisionPointRec(m, br);
+        if (hov && i != g->pause_sel) g->pause_sel = i;
+        if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            g->pause_clicked = i + 1;
+        }
+        Color fill = i == g->pause_sel ? (Color){ 150, 110, 255, 70 } : (Color){ 255, 255, 255, 12 };
+        DrawRectangleRounded(br, 0.35f, 10, fill);
+        DrawRectangleRoundedLinesEx(br, 0.35f, 10, i == g->pause_sel ? 2.0f : 1.2f,
+                                    i == g->pause_sel ? (Color){ 150, 110, 255, 255 }
+                                                      : (Color){ 150, 110, 255, 70 });
+        int ifs = 24;
         int tw = text_measure(items[i], ifs);
-        if (i == g->pause_sel) DrawRectangle(w / 2 - tw / 2 - 18, h / 2 - 40 + i * 52 - 6, tw + 36, ifs + 12, (Color){ 150, 110, 255, 40 });
-        text_draw(items[i], w / 2 - tw / 2, h / 2 - 40 + i * 52, ifs, c);
+        text_draw(items[i], w / 2 - tw / 2, (int)(br.y + br.height / 2) - ifs / 2, ifs,
+                  i == g->pause_sel ? RAYWHITE : (Color){ 190, 190, 210, 160 });
     }
-    const char *hint = "ESC continuar  |  +/- velocidad  |  1/2 offset";
+    if (g->pause_sel != prev_sel) sfx_play(SFX_CLICK, 0.5f);
+    const char *hint = "ESC continuar  |  +/- velocidad  |  1/2 offset  |  click o ENTER";
     int hw = text_measure(hint, 15);
     text_draw(hint, w / 2 - hw / 2, h - 60, 15, (Color){ 170, 170, 200, 140 });
 }
