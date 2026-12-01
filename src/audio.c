@@ -276,6 +276,7 @@ void audio_player_open(Player *p, SongData *song)
 void audio_player_play(Player *p, double start_seconds)
 {
     AudioStream *st = p->stream;
+    diag_step("play: inicio en %.1fs (volumen aplicado)", start_seconds);
     StopAudioStream(*st);
     long start_frame = (long)(start_seconds * p->song->sample_rate);
     if (start_frame < 0) start_frame = 0;
@@ -296,6 +297,17 @@ void audio_player_update(Player *p)
 {
     if (!p->playing || p->finished) return;
     AudioStream *st = p->stream;
+    static int stale_reports = 0;
+    if (!IsAudioStreamProcessed(*st)) {
+        /* diagnostico: si el backend no consume el buffer, no hay sonido */
+        if (stale_reports < 6 && ++stale_reports % 3 == 1)
+            diag_step("playback: stream sin consumirse (cursor=%.1fs) ¿backend de audio vivo?",
+                      (double)p->cursor / p->song->sample_rate);
+    } else if (stale_reports) {
+        stale_reports = 0;
+        diag_step("playback: stream consumido de nuevo en cursor=%.1fs",
+                  (double)p->cursor / p->song->sample_rate);
+    }
     while (IsAudioStreamProcessed(*st)) {
         long remaining = p->song->frame_count - p->cursor;
         if (remaining <= 0) {

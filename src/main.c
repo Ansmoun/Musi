@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 
 static void print_usage(const char *prog)
 {
@@ -27,6 +28,35 @@ int main(int argc, char **argv)
 
     diag_init();
     srand((unsigned)time(NULL));
+
+    /* MUSI_TONE=1: prueba aislada del motor de audio (tono 440 Hz, 3 s). */
+    if (getenv("MUSI_TONE")) {
+        diag_step("prueba de tono: InitAudioDevice + AudioStream 44100/s16/2");
+        InitAudioDevice();
+        SetAudioStreamBufferSizeDefault(2048);
+        AudioStream st = LoadAudioStream(44100, 16, 2);
+        PlayAudioStream(st);
+        short buf[2048 * 2];
+        double t0 = GetTime();
+        int processed = 0;
+        while (GetTime() - t0 < 3.0) {
+            if (IsAudioStreamProcessed(st)) {
+                for (int i = 0; i < 2048; i++) {
+                    double t = (double)(processed * 2048 + i) / 44100.0;
+                    short v = (short)(sinf((float)(2.0 * M_PI * 440.0 * t)) * 12000.0f);
+                    buf[i * 2] = v; buf[i * 2 + 1] = v;
+                }
+                UpdateAudioStream(st, buf, 2048);
+                processed++;
+            }
+        }
+        diag_step("prueba de tono: %d bloques de 2048 escritos en 3s (esperado ~64)", processed);
+        StopAudioStream(st);
+        UnloadAudioStream(st);
+        CloseAudioDevice();
+        diag_shutdown();
+        return processed > 50 ? 0 : 3;
+    }
 
     diag_step("antes SetConfigFlags/InitWindow");
     /* Sin MSAA: el visual multisample rompe la creacion de ventana en
