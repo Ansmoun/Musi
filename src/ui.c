@@ -388,6 +388,35 @@ static void draw_browser(App *app)
     if (IsKeyPressed(KEY_O)) { sfx_play(SFX_CONFIRM, 0.7f); app->screen = SCR_OPTIONS; }
     if (IsKeyPressed(KEY_R)) { sfx_play(SFX_CLICK, 0.7f); load_music_dir(app); }
 
+    /* busqueda incremental por prefijo */
+    static char search_buf[24];
+    static double search_until = 0;
+    int ch;
+    bool search_changed = false;
+    while ((ch = GetCharPressed()) > 0) {
+        if (ch >= 32 && ch < 127 && strlen(search_buf) < sizeof(search_buf) - 1) {
+            search_buf[strlen(search_buf)] = (char)ch;
+            search_changed = true;
+        }
+    }
+    if (IsKeyPressed(KEY_BACKSPACE)) {
+        size_t len = strlen(search_buf);
+        if (len > 0) { search_buf[len - 1] = 0; search_changed = true; }
+    }
+    if (search_changed) {
+        search_until = GetTime() + 1.0;
+        if (search_buf[0]) {
+            for (int i = 0; i < n; i++) {
+                if (strncasecmp(GetFileName(app->songs[i]), search_buf, strlen(search_buf)) == 0) {
+                    app->song_sel = i;
+                    break;
+                }
+            }
+        }
+    } else if (search_buf[0] && GetTime() > search_until) {
+        search_buf[0] = 0;
+    }
+
     /* layout */
     Rectangle list = { 40, 168, w * 0.58f, (float)h - 238 };
     Rectangle info = { list.x + list.width + 20, 168, (float)w - list.x - list.width - 60,
@@ -448,6 +477,12 @@ static void draw_browser(App *app)
 
     /* lista de canciones */
     panel(list, 200);
+    if (search_buf[0]) {
+        char sb[64];
+        snprintf(sb, sizeof(sb), "Busqueda: %s_", search_buf);
+        int sbw = text_measure(sb, 16);
+        text_draw(sb, (int)(list.x + list.width) - sbw - 14, (int)list.y + 10, 16, ACCENT2);
+    }
     int first = 0;
     if (n > visible) {
         first = app->song_sel - visible / 2;
@@ -849,6 +884,31 @@ static void draw_results(App *app)
     snprintf(buf, sizeof(buf), "Precision %.2f%%        Combo max %dx",
              app->result.accuracy, app->result.max_combo);
     center_text(buf, 404, 20, TEXT_MAIN);
+
+    /* insignia Full Combo / All Perfect */
+    if (app->chart && app->chart->count > 0) {
+        int miss = app->result.counts[3];
+        int good = app->result.counts[2];
+        int hit = 0;
+        for (int i = 0; i < 4; i++) hit += app->result.counts[i];
+        bool fc = miss == 0 && hit >= app->chart->count;
+        bool ap = fc && good == 0;
+        if (fc && t > 0.8f) {
+            float pop = 1.0f + 0.18f * ease_out((t - 0.8f) / 0.25f);
+            Color bc = ap ? (Color){ 120, 255, 210, 255 } : GOLD_COL;
+            bc.a = (unsigned char)(255 * clamp01f((t - 0.8f) / 0.2f));
+            const char *label = ap ? "ALL PERFECT" : "FULL COMBO";
+            int bfs = (int)(22 * pop);
+            int bw2 = text_measure(label, bfs);
+            Rectangle badge = { (float)w / 2 - bw2 / 2 - 18, 430 - bfs / 2 - 4,
+                                (float)bw2 + 36, (float)bfs + 10 };
+            Color bg = bc;
+            bg.a = (unsigned char)(40 * bc.a / 255);
+            DrawRectangleRounded(badge, 0.5f, 8, bg);
+            DrawRectangleRoundedLinesEx(badge, 0.5f, 8, 2.0f, bc);
+            text_draw(label, w / 2 - bw2 / 2, 430 - bfs / 2, bfs, bc);
+        }
+    }
 
     /* barras de juicio */
     const char *names[4] = { "PERFECT", "GREAT", "GOOD", "MISS" };
