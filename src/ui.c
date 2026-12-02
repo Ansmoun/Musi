@@ -131,12 +131,40 @@ static void cover_done_set(const char *song, bool ok)
 
 typedef struct { char path[1024]; } CoverJob;
 
+/* firma JPEG/PNG en los primeros bytes; evita pasar basura a stb_image */
+static bool image_file_valid(const char *path);
+
+/* resultado decodificado del worker: el hilo principal solo sube la textura
+ * (decodificar un JPEG 1280x720 en el hilo principal causa el trabon de
+ * audio al cambiar de cancion en equipos modestos) */
+static pthread_mutex_t g_dec_mtx = PTHREAD_MUTEX_INITIALIZER;
+static char g_dec_path[1024];
+static unsigned char *g_dec_data = NULL;
+static int g_dec_w = 0, g_dec_h = 0;
+
+static void cover_result_set(const char *path, unsigned char *data, int w, int h)
+{
+    pthread_mutex_lock(&g_dec_mtx);
+    free(g_dec_data);
+    g_dec_data = data;
+    g_dec_w = w;
+    g_dec_h = h;
+    if (data) snprintf(g_dec_path, sizeof(g_dec_path), "%s", path);
+    else g_dec_path[0] = 0;
+    pthread_mutex_unlock(&g_dec_mtx);
+}
+
 static void *cover_worker(void *arg)
 {
     CoverJob *job = arg;
-    char out[700];
+    char out[700] = { 0 };
     bool ok = cover_extract_to_cache(job->path, out, sizeof(out));
-    cover_done_set(job->path, ok);
+    unsigned char *data = NULL;
+    int w = 0, h = 0;
+    if (ok && out[0] && image_file_valid(out))
+        data = image_decode_file_rgba(out, &w, &h);
+    cover_result_set(ok ? job->path : "", data, w, h);
+    cover_done_set(job->path, ok && data != NULL);
     free(job);
     atomic_store(&g_cover_busy, false);
     return NULL;
@@ -168,56 +196,54 @@ static Texture2D *cover_get(App *app, const char *song_path)
     }
     app->cover_failed = false;
     app->cover_song[0] = 0;
-    char base[700];
-    bool cache_bad = false;   /* existia un caché y no se pudo decodificar */
-    if (cover_cache_base(song_path, base, sizeof(base))) {
-        static const char *exts[2] = { ".jpg", ".png" };
-        for (int e = 0; e < 2; e++) {
-            char cand[720];
-            snprintf(cand, sizeof(cand), "%s%s", base, exts[e]);
-            if (!FileExists(cand)) continue;
-            cache_bad = true;
-            if (!image_file_valid(cand)) {
-                /* caché corrupta de una extracción anterior: fuera, se regenera */
-                remove(cand);
-                continue;
-            }
-            Texture2D t = texture_load_any(cand);
-            if (t.id > 0) {
-                Texture2D *p = malloc(sizeof(Texture2D));
-                *p = t;
-                app->cover_tex = p;
-                snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
-                return (Texture2D *)app->cover_tex;
-            }
-            /* el archivo pasa el sniff pero stb no lo decodifica: fuera y sin reintentos */
-            remove(cand);
-        }
-        if (cache_bad) {
-            /* habia caché y no se pudo usar: marcado como fallido hasta cambiar de cancion */
-            app->cover_failed = true;
+
+    /* el worker ya decodifico la portada de esta cancion a RAM: subir la
+     * textura aqui cuesta una fraccion del JPEG completo del hilo principal */
+    unsigned char *dec = NULL;
+    int dw = 0, dh = 0;
+    pthread_mutex_lock(&g_dec_mtx);
+    if (g_dec_data && strcmp(g_dec_path, song_path) == 0) {
+        dec = g_dec_data;
+        dw = g_dec_w;
+        dh = g_dec_h;
+        g_dec_data = NULL;
+        g_dec_path[0] = 0;
+    }
+    pthread_mutex_unlock(&g_dec_mtx);
+    if (dec) {
+        Image img = { dec, dw, dh, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+        Texture2D t = LoadTextureFromImage(img);
+        free(dec);
+        if (t.id > 0) {
+            Texture2D *p = malloc(sizeof(Texture2D));
+            *p = t;
+            app->cover_tex = p;
             snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
-            return NULL;
+            return (Texture2D *)app->cover_tex;
         }
-        /* el hilo de fondo ya proceso esta cancion y no encontro portada */
-        if (g_cover_done[0] && strcmp(g_cover_done, song_path) == 0 &&
-            !atomic_load(&g_cover_done_ok)) {
-            app->cover_failed = true;
-            snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
-            return NULL;
-        }
-        if (!atomic_load(&g_cover_busy)) {
-            CoverJob *job = malloc(sizeof(CoverJob));
-            if (job) {
-                snprintf(job->path, sizeof(job->path), "%s", song_path);
-                atomic_store(&g_cover_busy, true);
-                pthread_t th;
-                if (pthread_create(&th, NULL, cover_worker, job) == 0)
-                    pthread_detach(th);
-                else {
-                    free(job);
-                    atomic_store(&g_cover_busy, false);
-                }
+        app->cover_failed = true;
+        snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
+        return NULL;
+    }
+
+    /* el hilo de fondo ya proceso esta cancion y no encontro portada */
+    if (g_cover_done[0] && strcmp(g_cover_done, song_path) == 0 &&
+        !atomic_load(&g_cover_done_ok)) {
+        app->cover_failed = true;
+        snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
+        return NULL;
+    }
+    if (!atomic_load(&g_cover_busy)) {
+        CoverJob *job = malloc(sizeof(CoverJob));
+        if (job) {
+            snprintf(job->path, sizeof(job->path), "%s", song_path);
+            atomic_store(&g_cover_busy, true);
+            pthread_t th;
+            if (pthread_create(&th, NULL, cover_worker, job) == 0)
+                pthread_detach(th);
+            else {
+                free(job);
+                atomic_store(&g_cover_busy, false);
             }
         }
     }
@@ -745,13 +771,33 @@ static void draw_browser(App *app)
             browser_rebuild_view(app);
         }
     }
+    /* backspace: borra (con auto-repeticion) y NUNCA navega atras durante la
+     * misma pulsacion, aunque el texto llegue a vaciarse a mitad de repeticion */
+    static bool bs_guard = false;   /* hay texto borrado en esta pulsacion */
+    static float bs_held = 0.0f;    /* segundos manteniendo la tecla */
     if (IsKeyPressed(KEY_BACKSPACE)) {
+        bs_held = 0.0f;
         size_t len = strlen(app->filter);
         if (len > 0) {
             app->filter[len - 1] = 0;
+            bs_guard = true;
             browser_rebuild_view(app);
         }
+    } else if (IsKeyDown(KEY_BACKSPACE)) {
+        bs_held += GetFrameTime();
+        if (bs_held > 0.35f && strlen(app->filter) > 0) {
+            static float bs_rep = 0.0f;
+            bs_rep += GetFrameTime();
+            if (bs_rep >= 0.05f) {
+                bs_rep = 0.0f;
+                size_t len = strlen(app->filter);
+                app->filter[len - 1] = 0;
+                bs_guard = true;
+                browser_rebuild_view(app);
+            }
+        }
     }
+    if (IsKeyReleased(KEY_BACKSPACE)) bs_guard = false;
 
     /* layout: fila 2 = buscador + filtros + dificultad; paneles debajo */
     Rectangle list = { 40, 132, w * 0.58f, (float)h - 132 - 58 };
@@ -783,7 +829,7 @@ static void draw_browser(App *app)
     /* header: volver / titulo / modo de teclas */
     Rectangle back_btn = { 24, 24, 110, 38 };
     if (ui_button(back_btn, "< Menu", 18, false) ||
-        (IsKeyPressed(KEY_BACKSPACE) && !was_editing)) {
+        (IsKeyPressed(KEY_BACKSPACE) && !was_editing && !bs_guard)) {
         sfx_play(SFX_BACK, 0.8f);
         app->screen = SCR_TITLE;
     }

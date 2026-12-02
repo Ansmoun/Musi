@@ -12,5 +12,6 @@
 /* como LoadTexture(path), pero funciona aunque la raylib no soporte el
  * formato del archivo (JPEG cubierto; PNG va por la via nativa) */
 Texture2D texture_load_any(const char *path);
+unsigned char *image_decode_file_rgba(const char *path, int *out_w, int *out_h);
 
 #endif

@@ -10,7 +10,9 @@
 #include <string.h>
 #include <ctype.h>
 
-#define STREAM_BUFFER_FRAMES 2048
+/* buffer grande: en equipos lentos (Celeron 847) un frame trabado de ~100 ms
+ * agotaba el buffer de 2048 frames (~46 ms) y el audio se cortaba */
+#define STREAM_BUFFER_FRAMES 8192
 /* cada UpdateAudioStream no puede exceder el buffer del stream:
  * raylib rechaza la escritura completa y no entra audio */
 #define FEED_FRAMES          STREAM_BUFFER_FRAMES

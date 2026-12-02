@@ -412,29 +412,59 @@ static void add_doubles(Chart *c, int lanes)
     qsort(c->notes, (size_t)c->count, sizeof(ChartNote), cmp_note_time);
 }
 
+/* aire libre en el carril de la nota idx hasta su proxima nota del mismo carril */
+static float lane_air(const Chart *c, int idx, float beat_len)
+{
+    const ChartNote *n = &c->notes[idx];
+    float next = c->duration + beat_len * 4.0f;
+    for (int k = idx + 1; k < c->count; k++) {
+        if (c->notes[k].lane == n->lane) {
+            next = c->notes[k].time - n->time;
+            break;
+        }
+    }
+    return next;
+}
+
 /* sostenidas siguiendo el ritmo: duracion cuantizada a 1 o 2 beats segun la
- * fuerza del onset (con algo de variedad en las debiles). Solo exigen aire en
- * su PROPIO carril: conviven con tabs de otros carriles, como en osu!mania. */
+ * fuerza del onset (con algo de variedad en las debiles). Un doble con nota
+ * extendida se extiende ENTERO: toda la nota simultanea comparte la MISMA
+ * duracion, acotada al aire libre del carril mas congestionado del acorde. */
 static void add_holds(Chart *c, float beat_len)
 {
     for (int i = 0; i < c->count; i++) {
         ChartNote *n = &c->notes[i];
-        float next_lane = c->duration + beat_len * 4.0f;
-        for (int k = i + 1; k < c->count; k++) {
-            if (c->notes[k].lane == n->lane) {
-                next_lane = c->notes[k].time - n->time;
-                break;
-            }
-        }
+        if (n->duration > 0.0f) continue;   /* ya sincronizada como doble */
         int beats;
         if (n->strength > 0.80f)      beats = 2;
         else if (n->strength > 0.55f) beats = 1;
         else if ((i % 4) == 0)        beats = 1;
         else                          continue;
         float dur = beat_len * (float)beats;
-        if (dur > next_lane - 0.12f) dur = next_lane - 0.12f;
-        if (dur < beat_len * 0.45f) continue;
+        /* acorde = componente conexa por tiempo (gap < 0.05 entre vecinos);
+         * cubre cadenas donde el companero queda a > 0.05 del primario */
+        int lo = i, hi = i;
+        bool grew = true;
+        while (grew) {
+            grew = false;
+            while (lo > 0 && c->notes[lo].time - c->notes[lo - 1].time < 0.05f) { lo--; grew = true; }
+            while (hi < c->count - 1 && c->notes[hi + 1].time - c->notes[hi].time < 0.05f) { hi++; grew = true; }
+        }
+        float cap = lane_air(c, i, beat_len) - 0.12f;
+        for (int m = lo; m <= hi; m++) {
+            if (m == i) continue;
+            float air_m = c->notes[m].duration > 0.0f
+                        ? c->notes[m].duration
+                        : lane_air(c, m, beat_len) - 0.12f;
+            if (air_m < cap) cap = air_m;
+        }
+        if (cap < dur) dur = cap;
+        if (dur < beat_len * 0.45f) continue;   /* no cabe: quedan como tabs */
         n->duration = dur;
+        for (int m = lo; m <= hi; m++) {
+            if (m == i || c->notes[m].duration > 0.0f) continue;
+            c->notes[m].duration = dur;
+        }
     }
 }
 

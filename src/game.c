@@ -255,7 +255,7 @@ static void apply_judgment(GameState *g, int note_idx, Judgment j)
     apply_judgment_d(g, note_idx, j, 0.0f);
 }
 
-static void try_hit(GameState *g, int lane)
+static bool try_hit(GameState *g, int lane)
 {
     double t = g->song_time;
     int best = -1;
@@ -267,13 +267,14 @@ static void try_hit(GameState *g, int lane)
         double d = fabs(n->time - t);
         if (d < best_abs) { best_abs = d; best = i; }
     }
-    if (best < 0) return;
+    if (best < 0) return false;
     Judgment j = best_abs <= PERFECT_WIN ? JUDG_PERFECT
                : best_abs <= GREAT_WIN   ? JUDG_GREAT
                :                           JUDG_GOOD;
     apply_judgment_d(g, best, j, (float)(t - g->chart->notes[best].time));
     if (g->chart->notes[best].duration > 0.0f)
         g->hold_state[best] = 1;   /* cabeza golpeada: empieza la sostenida */
+    return true;
 }
 
 /* sostenidas: goteo de puntos mientras se mantiene, bonus al completar la
@@ -458,8 +459,15 @@ GameStatus game_update(GameState *g)
     for (int l = 0; l < g->lanes; l++) {
         int k1 = KEYMAP_PRIMARY[mode][l];
         int k2 = KEYMAP_ALT[mode][l];
-        if ((k1 > 0 && IsKeyPressed(k1)) || (k2 > 0 && IsKeyPressed(k2)))
-            try_hit(g, l);
+        if ((k1 > 0 && IsKeyPressed(k1)) || (k2 > 0 && IsKeyPressed(k2))) {
+            if (!try_hit(g, l)) {
+                /* ghost tap: tecla sin tab cerca cuenta como miss (sin
+                 * romper combo, sin score, sin efectos) */
+                g->counts[3]++;
+                g->last_judg = JUDG_MISS;
+                g->judge_timer = 0.8f;
+            }
+        }
         g->key_hold[l] = ((k1 > 0 && IsKeyDown(k1)) || (k2 > 0 && IsKeyDown(k2))) ? 1.0f : 0.0f;
     }
     check_misses(g);
@@ -581,14 +589,34 @@ static void draw_hold_body(const GameState *g, const ChartNote *n)
     float ybot = receptor_y();
     if (ytail < ybot - 4.0f) {
         Color body = c;
-        body.a = 150;
+        body.a = 200;
         Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
         DrawRectangleRec(body_r, body);
         Color edge = c;
-        edge.a = 220;
+        edge.a = 255;
         DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
                          edge);
     }
+}
+
+/* cabeza de sostenida en curso: fija en el receptor y aclarada hacia blanco
+ * (mas brillante, sin parpadeo) mientras se mantiene la tecla */
+static void draw_hold_head_bright(const GameState *g, int lane)
+{
+    float lw = lane_width(g->lanes);
+    float half = lw / 2.0f - 9.0f;
+    float x = lane_center_x(lane % g->lanes, g->lanes);
+    float y = receptor_y();
+    Color c = LANE_COLOR[lane % g->lanes];
+    Rectangle rec = { x - half, y - 12, half * 2, 24 };
+    DrawRectangleRounded(rec, 0.75f, 8, c);
+    Color top = c;
+    top.r = (unsigned char)(255 - (255 - top.r) * 0.25f);
+    top.g = (unsigned char)(255 - (255 - top.g) * 0.25f);
+    top.b = (unsigned char)(255 - (255 - top.b) * 0.25f);
+    top.a = 255;
+    Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 6 };
+    DrawRectangleRounded(hi, 0.9f, 4, top);
 }
 
 static void draw_notes(const GameState *g)
@@ -597,8 +625,10 @@ static void draw_notes(const GameState *g)
     float lw = lane_width(g->lanes);
     /* sostenidas en curso antes de next_note: el cuerpo sigue visible */
     for (int i = 0; i < g->next_note; i++) {
-        if (g->hold_state[i] == 1 && g->chart->notes[i].duration > 0.0f)
+        if (g->hold_state[i] == 1 && g->chart->notes[i].duration > 0.0f) {
             draw_hold_body(g, &g->chart->notes[i]);
+            draw_hold_head_bright(g, g->chart->notes[i].lane);
+        }
     }
     for (int i = g->next_note; i < g->chart->count; i++) {
         const ChartNote *n = &g->chart->notes[i];
@@ -626,6 +656,13 @@ static void draw_notes(const GameState *g)
                 DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
                                  edge);
             }
+        }
+
+        /* sostenida en curso: cuerpo brillante + cabeza anclada al receptor */
+        if (st == 1) {
+            draw_hold_body(g, n);
+            draw_hold_head_bright(g, lane);
+            continue;
         }
 
         if (g->note_judged[i]) continue;
