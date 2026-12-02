@@ -47,6 +47,7 @@ const char *key_mode_name(int mode);
 const char *key_mode_keys(int mode);
 const BestScore *scores_find(const char *path, Difficulty d, int lanes);
 int   scores_plays_total(const char *path);
+int   scores_version(void);   /* se incrementa en cada cambio de puntuaciones */
 /* mejores marcas globales ordenadas por puntaje (para el menu); devuelve cuantas escribio */
 int   scores_top(BestScore *out, int cap);
 void scores_record(const char *path, Difficulty d, int lanes, int score, float acc,

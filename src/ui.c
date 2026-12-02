@@ -567,18 +567,29 @@ static void draw_title(App *app)
     {
         int rx = (int)rp.x + 26;
         text_draw("MEJORES PUNTAJES", rx, (int)rp.y + 20, 16, ACCENT2);
+        /* stats y top cacheados: recalcularlos por frame (O(canciones x records)
+         * de strncmp) daba trabones de audio en menus en equipos modestos */
+        static long c_total_plays = 0;
+        static BestScore c_top[9];
+        static int c_ntop = -1, c_songs = -1, c_scores = -1;
+        int sver = scores_version();
+        if (c_songs != app->song_count || c_scores != sver) {
+            c_songs = app->song_count;
+            c_scores = sver;
+            c_total_plays = 0;
+            for (int i = 0; i < app->song_count; i++)
+                c_total_plays += scores_plays_total(app->songs[i]);
+            c_ntop = scores_top(c_top, 9);
+        }
         char stats[160];
-        long total_plays = 0;
-        for (int i = 0; i < app->song_count; i++)
-            total_plays += scores_plays_total(app->songs[i]);
         snprintf(stats, sizeof(stats), "%d canciones  -  %ld jugadas",
-                 app->song_count, total_plays);
+                 app->song_count, c_total_plays);
         text_draw(stats, rx, (int)rp.y + 46, 14, TEXT_SUB);
         DrawLine(rx, (int)(rp.y + 74), (int)(rp.x + rp.width - 26), (int)(rp.y + 74),
                  PANEL_BORDER);
 
-        BestScore top[9];
-        int ntop = scores_top(top, 9);
+        BestScore *top = c_top;
+        int ntop = c_ntop;
         if (ntop == 0) {
             text_draw("Aun no hay records.", rx, (int)rp.y + 100, 17, TEXT_SUB);
             text_draw("Juega una cancion para empezar", rx, (int)rp.y + 126, 14, TEXT_SUB);

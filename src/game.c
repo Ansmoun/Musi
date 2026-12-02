@@ -232,10 +232,7 @@ static void apply_judgment_d(GameState *g, int note_idx, Judgment j, float delta
     }
     g->last_judg = j;
     g->judge_timer = 0.8f;
-    sfx_play(j == JUDG_PERFECT ? SFX_PERFECT
-           : j == JUDG_GREAT   ? SFX_GREAT
-           : j == JUDG_GOOD    ? SFX_GOOD
-                                 : SFX_MISS, 0.55f);
+    /* sin sonido al pulsar: el feedback es visual (flash, particulas, juicio) */
     if (j != JUDG_MISS)
         g->lane_flash[g->chart->notes[note_idx].lane] = 1.0f;
 }
@@ -558,10 +555,38 @@ static void draw_receptors(const GameState *g)
     }
 }
 
+/* cuerpo de la sostenida activa: de la cola (arriba) hasta la cabeza o el
+ * receptor si se esta sosteniendo; visible aunque next_note ya la paso */
+static void draw_hold_body(const GameState *g, const ChartNote *n)
+{
+    int lane = n->lane % g->lanes;
+    float lw = lane_width(g->lanes);
+    float half = lw / 2.0f - 9.0f;
+    float x = lane_center_x(lane, g->lanes);
+    Color c = LANE_COLOR[lane];
+    float ytail = note_y_for_time(g, n->time + n->duration);
+    float ybot = receptor_y();
+    if (ytail < ybot - 4.0f) {
+        Color body = c;
+        body.a = 150;
+        Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
+        DrawRectangleRec(body_r, body);
+        Color edge = c;
+        edge.a = 220;
+        DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
+                         edge);
+    }
+}
+
 static void draw_notes(const GameState *g)
 {
     Rectangle r = highway_rect();
     float lw = lane_width(g->lanes);
+    /* sostenidas en curso antes de next_note: el cuerpo sigue visible */
+    for (int i = 0; i < g->next_note; i++) {
+        if (g->hold_state[i] == 1 && g->chart->notes[i].duration > 0.0f)
+            draw_hold_body(g, &g->chart->notes[i]);
+    }
     for (int i = g->next_note; i < g->chart->count; i++) {
         const ChartNote *n = &g->chart->notes[i];
         if (n->time - g->song_time > g->travel_time + 0.2) break;
@@ -574,17 +599,17 @@ static void draw_notes(const GameState *g)
         float half = lw / 2.0f - 9.0f;
         Color c = LANE_COLOR[lane];
 
-        /* cuerpo de la sostenida, por encima de la cabeza (la cola llega despues) */
-        if (n->duration > 0.0f && (st == 0 || st == 1)) {
+        /* cuerpo de la sostenida pendiente, por encima de la cabeza */
+        if (n->duration > 0.0f && st == 0) {
             float ytail = note_y_for_time(g, n->time + n->duration);
-            float ybot = st == 1 ? receptor_y() : y - 12.0f;
+            float ybot = y - 12.0f;
             if (ytail < ybot - 4.0f) {
                 Color body = c;
-                body.a = st == 1 ? 150 : 95;
+                body.a = 95;
                 Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
                 DrawRectangleRec(body_r, body);
                 Color edge = c;
-                edge.a = st == 1 ? 220 : 130;
+                edge.a = 130;
                 DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
                                  edge);
             }

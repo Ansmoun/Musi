@@ -196,6 +196,9 @@ void config_save(const Config *c)
 
 static BestScore *g_scores = NULL;
 static int g_score_count = 0, g_score_cap = 0;
+static int g_score_version = 0;   /* cambia en cualquier mutacion (cache del titulo) */
+
+int scores_version(void) { return g_score_version; }
 
 void scores_init(void)
 {
@@ -265,6 +268,7 @@ void scores_record(const char *path, Difficulty d, int lanes, int score, float a
                    int max_combo, int rank)
 {
     BestScore *b = (BestScore *)scores_find(path, d, lanes);
+    g_score_version++;
     if (b) {
         b->plays++;
         if (score > b->score) {

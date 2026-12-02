@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <time.h>
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static uint32_t rd24(const uint8_t *p) { return (uint32_t)p[0] << 16 | p[1] << 8 | p[2]; }
@@ -233,10 +234,22 @@ bool cover_extract_to_cache(const char *song_path, char *out_path, size_t out_ca
     if (fsize < 64 || fsize > 256 * 1024 * 1024) { fclose(f); return false; }
     uint8_t *buf = malloc((size_t)fsize);
     if (!buf) { fclose(f); return false; }
-    if (fread(buf, 1, (size_t)fsize, f) != (size_t)fsize) {
-        free(buf);
-        fclose(f);
-        return false;
+    /* lectura por bloques con cesiones: en equipos de 2 nucleos, leer un
+     * archivo grande de una vez roba CPU al hilo de audio y traba el menu */
+    {
+        long done = 0;
+        const long chunk = 256 * 1024;
+        while (done < fsize) {
+            long want = fsize - done > chunk ? chunk : fsize - done;
+            if (fread(buf + done, 1, (size_t)want, f) != (size_t)want) {
+                free(buf);
+                fclose(f);
+                return false;
+            }
+            done += want;
+            struct timespec ts = { 0, 2 * 1000 * 1000 };
+            nanosleep(&ts, NULL);
+        }
     }
     fclose(f);
 

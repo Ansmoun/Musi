@@ -409,26 +409,29 @@ static void add_doubles(Chart *c, int lanes)
     qsort(c->notes, (size_t)c->count, sizeof(ChartNote), cmp_note_time);
 }
 
+/* sostenidas siguiendo el ritmo: duracion cuantizada a 1 o 2 beats segun la
+ * fuerza del onset (con algo de variedad en las debiles). Solo exigen aire en
+ * su PROPIO carril: conviven con tabs de otros carriles, como en osu!mania. */
 static void add_holds(Chart *c, float beat_len)
 {
     for (int i = 0; i < c->count; i++) {
         ChartNote *n = &c->notes[i];
-        float next_any = c->duration;
+        float next_lane = c->duration + beat_len * 4.0f;
         for (int k = i + 1; k < c->count; k++) {
-            if (c->notes[k].time > n->time) { next_any = c->notes[k].time - n->time; break; }
+            if (c->notes[k].lane == n->lane) {
+                next_lane = c->notes[k].time - n->time;
+                break;
+            }
         }
-        if (next_any < beat_len * 1.6f) continue;   /* necesita aire delante */
-        float dur = beat_len * (n->strength > 0.6f ? 2.0f : 1.0f);
-        if (dur > next_any - 0.2f) dur = next_any - 0.2f;
-        if (dur < beat_len * 0.75f) continue;
-        /* no pisar otra nota del mismo carril dentro de la sostenida */
-        bool conflict = false;
-        for (int k = 0; k < c->count; k++) {
-            if (k != i && c->notes[k].lane == n->lane &&
-                c->notes[k].time > n->time + 0.1f &&
-                c->notes[k].time < n->time + dur + 0.15f) { conflict = true; break; }
-        }
-        if (!conflict) n->duration = dur;
+        int beats;
+        if (n->strength > 0.80f)      beats = 2;
+        else if (n->strength > 0.55f) beats = 1;
+        else if ((i % 4) == 0)        beats = 1;
+        else                          continue;
+        float dur = beat_len * (float)beats;
+        if (dur > next_lane - 0.12f) dur = next_lane - 0.12f;
+        if (dur < beat_len * 0.45f) continue;
+        n->duration = dur;
     }
 }
 
