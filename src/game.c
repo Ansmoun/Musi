@@ -449,9 +449,11 @@ static void draw_cover_bg(const GameState *g, float pulse)
     float dw = tw * scale, dh = th * scale;
     Rectangle src = { 0, 0, tw, th };
     Rectangle dst = { (w - dw) / 2.0f, (h - dh) / 2.0f, dw, dh };
-    DrawTexturePro(g->cover, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
-    unsigned char dim = (unsigned char)((g->cfg.dim * 0.7f + 0.55f) * 255.0f);
-    if (dim > 245) dim = 245;
+    /* la textura llega ya atenuada por tinte; el overlay solo afina segun
+     * el dim del usuario (antes lo dejaba invisible: alpha ~203 por defecto) */
+    Color tint = { 160, 160, 185, 255 };
+    DrawTexturePro(g->cover, src, dst, (Vector2){ 0, 0 }, 0.0f, tint);
+    unsigned char dim = (unsigned char)(g->cfg.dim * 0.5f * 255.0f);
     DrawRectangle(0, 0, w, h, (Color){ 14, 13, 22, dim });
 }
 

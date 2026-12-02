@@ -15,6 +15,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static uint32_t rd24(const uint8_t *p) { return (uint32_t)p[0] << 16 | p[1] << 8 | p[2]; }
@@ -183,10 +184,14 @@ static const uint8_t *flac_cover(const uint8_t *b, size_t len, size_t *out_len)
 
 /* ------------------------------ cache ------------------------------ */
 
-bool cover_extract_to_cache(const char *song_path, char *out_path, size_t out_cap)
+/* base del cache (<dir>/<hash>) sin leer el archivo: barata de calcular
+ * cada frame; la extension real depende del formato de la imagen embebida */
+bool cover_cache_base(const char *song_path, char *out, size_t out_cap)
 {
-    out_path[0] = 0;
+    out[0] = 0;
     if (!song_path) return false;
+    struct stat st;
+    if (stat(song_path, &st) != 0) return false;
 
     char *cache = user_cache_dir();
     if (!cache) return false;
@@ -199,11 +204,20 @@ bool cover_extract_to_cache(const char *song_path, char *out_path, size_t out_ca
         if (system(cmd) != 0) return false;
     }
 
-    struct { char path[600]; } hash_in;
-    struct stat st;
-    unsigned long long sz = 0;
-    if (stat(song_path, &st) == 0) sz = (unsigned long long)st.st_size;
-    /* el hash se resuelve tras leer el archivo; primero leemos */
+    char key[700];
+    snprintf(key, sizeof(key), "%s|%llu", song_path,
+             (unsigned long long)st.st_size);
+    snprintf(out, out_cap, "%s/%016llx", dir, fnv1a(key));
+    return true;
+}
+
+bool cover_extract_to_cache(const char *song_path, char *out_path, size_t out_cap)
+{
+    out_path[0] = 0;
+    if (!song_path) return false;
+
+    char base[600];
+    if (!cover_cache_base(song_path, base, sizeof(base))) return false;
 
     FILE *f = fopen(song_path, "rb");
     if (!f) return false;
@@ -220,9 +234,6 @@ bool cover_extract_to_cache(const char *song_path, char *out_path, size_t out_ca
     }
     fclose(f);
 
-    snprintf(hash_in.path, sizeof(hash_in.path), "%s|%llu", song_path, sz);
-    unsigned long long h = fnv1a(hash_in.path);
-
     size_t clen = 0;
     const uint8_t *img = NULL;
     if (memcmp(buf, "ID3", 3) == 0)            img = id3_cover(buf, (size_t)fsize, &clen);
@@ -234,13 +245,16 @@ bool cover_extract_to_cache(const char *song_path, char *out_path, size_t out_ca
     if (clen > 4 && img[0] == 0xFF && img[1] == 0xD8) ext = ".jpg";
     else if (clen > 8 && img[0] == 0x89 && img[1] == 'P' && img[2] == 'N' && img[3] == 'G') ext = ".png";
 
-    snprintf(out_path, out_cap, "%s/%016llx%s", dir, h, ext);
+    snprintf(out_path, out_cap, "%s%s", base, ext);
     /* si ya existe (de una extraccion previa), no reescribimos */
-    if (stat(out_path, &st) != 0) {
-        FILE *o = fopen(out_path, "wb");
+    if (access(out_path, F_OK) != 0) {
+        char tmp[700];
+        snprintf(tmp, sizeof(tmp), "%s.tmp%d", out_path, (int)getpid());
+        FILE *o = fopen(tmp, "wb");
         if (!o) { free(buf); out_path[0] = 0; return false; }
         fwrite(img, 1, clen, o);
         fclose(o);
+        rename(tmp, out_path);   /* atomico: nunca queda un jpg a medias */
     }
     free(buf);
     return true;

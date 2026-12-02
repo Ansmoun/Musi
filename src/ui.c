@@ -8,6 +8,8 @@
 #include "diag.h"
 
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,7 +111,24 @@ static void start_analysis(App *app)
     app->screen = SCR_ANALYZE;
 }
 
-/* portada de la cancion indicada, cargada de forma perezosa (una textura viva) */
+/* portada de la cancion indicada, NO bloqueante: si esta en el cache se
+ * carga al momento; si no, un hilo de fondo la extrae (leer un M4A de 10 MB
+ * aqui trabaria la lista en cada cambio de seleccion) y en los frames
+ * siguientes aparece. */
+static atomic_bool g_cover_busy = false;
+
+typedef struct { char path[1024]; } CoverJob;
+
+static void *cover_worker(void *arg)
+{
+    CoverJob *job = arg;
+    char out[700];
+    cover_extract_to_cache(job->path, out, sizeof(out));
+    free(job);
+    atomic_store(&g_cover_busy, false);
+    return NULL;
+}
+
 static Texture2D *cover_get(App *app, const char *song_path)
 {
     if (!song_path || !song_path[0]) return NULL;
@@ -121,17 +140,38 @@ static Texture2D *cover_get(App *app, const char *song_path)
         app->cover_tex = NULL;
         app->cover_song[0] = 0;
     }
-    char cached[700];
-    if (cover_extract_to_cache(song_path, cached, sizeof(cached)) && FileExists(cached)) {
-        Texture2D t = LoadTexture(cached);
-        if (t.id > 0) {
-            Texture2D *p = malloc(sizeof(Texture2D));
-            *p = t;
-            app->cover_tex = p;
-            snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
+    char base[700];
+    if (cover_cache_base(song_path, base, sizeof(base))) {
+        static const char *exts[2] = { ".jpg", ".png" };
+        for (int e = 0; e < 2; e++) {
+            char cand[720];
+            snprintf(cand, sizeof(cand), "%s%s", base, exts[e]);
+            if (!FileExists(cand)) continue;
+            Texture2D t = LoadTexture(cand);
+            if (t.id > 0) {
+                Texture2D *p = malloc(sizeof(Texture2D));
+                *p = t;
+                app->cover_tex = p;
+                snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
+                return (Texture2D *)app->cover_tex;
+            }
+        }
+        if (!atomic_load(&g_cover_busy)) {
+            CoverJob *job = malloc(sizeof(CoverJob));
+            if (job) {
+                snprintf(job->path, sizeof(job->path), "%s", song_path);
+                atomic_store(&g_cover_busy, true);
+                pthread_t th;
+                if (pthread_create(&th, NULL, cover_worker, job) == 0)
+                    pthread_detach(th);
+                else {
+                    free(job);
+                    atomic_store(&g_cover_busy, false);
+                }
+            }
         }
     }
-    return (Texture2D *)app->cover_tex;
+    return NULL;
 }
 
 static void cover_unload(App *app)
@@ -744,7 +784,7 @@ static void draw_browser(App *app)
 
         /* portada (arriba a la derecha del panel) */
         Texture2D *cov = cover_get(app, app->songs[csi]);
-        Rectangle cov_box = { info.x + info.width - 132, info.y + 14, 116, 116 };
+        Rectangle cov_box = { info.x + info.width - 156, info.y + 14, 140, 140 };
         DrawRectangleRounded(cov_box, 0.08f, 6, (Color){ 0, 0, 0, 90 });
         if (cov) {
             float tw = (float)cov->width, th = (float)cov->height;
@@ -767,7 +807,7 @@ static void draw_browser(App *app)
 
         char nm[448];
         snprintf(nm, sizeof(nm), "%s", GetFileName(app->songs[csi]));
-        float name_max = cov_box.x - 8.0f - (float)ix;
+        float name_max = cov_box.x - 10.0f - (float)ix;
         while (nm[0] && text_measure(nm, 17) > name_max)
             nm[strlen(nm) - 1] = 0;
         text_draw(nm, ix, (int)info.y + 46, 17, TEXT_MAIN);
@@ -1106,8 +1146,19 @@ static void analyze_do(App *app)
         if (!app->song_data) { free(cache); app->screen = SCR_ERROR; return; }
     }
     free(cache);
-    char cover_path[700];
-    cover_extract_to_cache(app->current_song, cover_path, sizeof(cover_path));
+    char cover_path[720];
+    cover_path[0] = 0;
+    {
+        char base[700];
+        if (cover_cache_base(app->current_song, base, sizeof(base))) {
+            static const char *exts[2] = { ".jpg", ".png" };
+            for (int e = 0; e < 2; e++) {
+                snprintf(cover_path, sizeof(cover_path), "%s%s", base, exts[e]);
+                if (FileExists(cover_path)) break;
+                cover_path[0] = 0;
+            }
+        }
+    }
     app->game = game_create(app->chart, app->song_data, &app->config,
                             cover_path[0] ? cover_path : NULL);
     app->screen = SCR_GAME;
