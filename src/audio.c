@@ -468,7 +468,8 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
             if (of) {
                 AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &src_ch);
                 AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_SAMPLE_RATE, &src_rate);
-                AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_PCM_ENCODING, &pcm_enc);
+                /* literal: la constante AMEDIAFORMAT_KEY_PCM_ENCODING solo existe desde API 28 */
+                AMediaFormat_getInt32(of, "pcm-encoding", &pcm_enc);
                 AMediaFormat_delete(of);
             }
             diag_step("mediacodec: salida %d Hz x %d ch (enc=%d)", src_rate, src_ch, pcm_enc);
