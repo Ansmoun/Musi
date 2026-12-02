@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ------------------------------ design tokens ------------------------------ */
 static const Color BG_COL       = { 15, 14, 23, 255 };
@@ -169,20 +170,59 @@ static void handle_dropped(App *app)
 
 /* ------------------------------ menu music ------------------------------ */
 /* Usa LoadMusicStream (pipeline propio de raylib/miniaudio), no nuestro Player.
- * Sirve ademas de prueba de aislamiento: si esto suena y el juego no, el fallo
- * esta en la reproduccion del juego; si tampoco suena, es el backend. */
+ * Con biblioteca registrada elige una pista aleatoria (raylib no carga m4a,
+ * asi que solo se consideran wav/mp3/ogg/flac); si no hay candidatas o la
+ * biblioteca esta vacia, cae a la pista generica. */
+static void menu_music_unload(App *app)
+{
+    if (app->menu_music) {
+        Music *m = app->menu_music;
+        StopMusicStream(*m);
+        UnloadMusicStream(*m);
+        free(m);
+        app->menu_music = NULL;
+    }
+    app->menu_music_paused = false;
+}
+
 static void menu_music_load(App *app)
 {
-    app->menu_music = NULL;
-    if (!FileExists("music/demo.wav")) {
-        diag_step("menu-music: music/demo.wav no encontrado, sin musica de fondo");
-        return;
+    menu_music_unload(app);
+
+    /* candidatas en orden aleatorio: biblioteca (solo formatos de raylib) y
+     * como ultima opcion la pista generica */
+    const char *cands[520];
+    int nc = 0;
+    if (app->song_count > 0) {
+        int start = rand() % app->song_count;
+        for (int k = 0; k < app->song_count && nc < 512; k++) {
+            const char *c = app->songs[(start + k) % app->song_count];
+            if (IsFileExtension(GetFileName(c), ".wav;.mp3;.ogg;.flac"))
+                cands[nc++] = c;
+        }
+        if (nc == 0)
+            diag_step("menu-music: la biblioteca no tiene pistas wav/mp3/ogg/flac, "
+                      "pruebo con la generica");
     }
-    Music *m = malloc(sizeof(Music));
-    *m = LoadMusicStream("music/demo.wav");
-    if (!IsMusicValid(*m)) {
-        diag_step("menu-music: no se pudo cargar music/demo.wav");
+    cands[nc++] = "music/demo.wav";
+
+    Music *m = NULL;
+    const char *path = NULL;
+    for (int i = 0; i < nc; i++) {
+        if (!FileExists(cands[i])) continue;
+        m = malloc(sizeof(Music));
+        *m = LoadMusicStream(cands[i]);
+        if (IsMusicValid(*m)) {
+            path = cands[i];
+            break;
+        }
+        diag_step("menu-music: no se pudo cargar %s, pruebo la siguiente",
+                  GetFileName(cands[i]));
         free(m);
+        m = NULL;
+    }
+    if (!m) {
+        diag_step("menu-music: sin musica de fondo disponible");
         return;
     }
     m->looping = true;
@@ -192,8 +232,9 @@ static void menu_music_load(App *app)
     app->menu_music_paused = false;
     if (app->config.volume <= 0.001f)
         diag_step("menu-music: AVISO volumen 0 en config, no se oira (subelo en opciones [O])");
-    diag_step("menu-music: demo.wav sonando, %.0fs, volumen=%.2f",
-              (double)m->frameCount / m->stream.sampleRate, app->config.volume);
+    diag_step("menu-music: %s sonando, %.0fs, volumen=%.2f",
+              GetFileName(path), (double)m->frameCount / m->stream.sampleRate,
+              app->config.volume);
 }
 
 static void menu_music_update(App *app)
@@ -221,6 +262,7 @@ static void menu_music_update(App *app)
 void app_init(App *app)
 {
     memset(app, 0, sizeof(*app));
+    srand((unsigned)time(NULL));
     diag_step("app_init: config_load");
     config_load(&app->config);
     sfx_set_master(app->config.sfx_volume);
@@ -239,6 +281,7 @@ void app_set_music_dir(App *app, const char *dir)
 {
     snprintf(app->config.music_dir, sizeof(app->config.music_dir), "%s", dir);
     load_music_dir(app);
+    menu_music_load(app);   /* nueva biblioteca: pista de menu aleatoria nueva */
 }
 
 void app_shutdown(App *app)
@@ -247,13 +290,7 @@ void app_shutdown(App *app)
     if (app->game) { game_free(app->game); app->game = NULL; }
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
     if (app->song_data) { song_data_free(app->song_data); app->song_data = NULL; }
-    if (app->menu_music) {
-        Music *m = app->menu_music;
-        StopMusicStream(*m);
-        UnloadMusicStream(*m);
-        free(m);
-        app->menu_music = NULL;
-    }
+    menu_music_unload(app);
     free_songs(app);
     scores_shutdown();
     config_save(&app->config);
