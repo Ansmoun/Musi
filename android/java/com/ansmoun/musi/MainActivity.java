@@ -1,7 +1,9 @@
 package com.ansmoun.musi;
 
+import android.Manifest;
 import android.app.NativeActivity;
 import android.content.ContentValues;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -42,6 +44,21 @@ public class MainActivity extends NativeActivity {
             : "android.permission.READ_EXTERNAL_STORAGE";
         try {
             requestPermissions(new String[]{ perm }, 1);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /* si el permiso de audio no se concedio (dialogo cerrado, revocado en
+     * ajustes...), volver a pedirlo en cada reanudacion */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        String perm = Build.VERSION.SDK_INT >= 33
+            ? Manifest.permission.READ_MEDIA_AUDIO
+            : Manifest.permission.READ_EXTERNAL_STORAGE;
+        try {
+            if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[]{ perm }, 1);
         } catch (Exception ignored) {
         }
     }

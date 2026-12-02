@@ -63,5 +63,6 @@ void app_init(App *app);
 void app_shutdown(App *app);
 void app_frame(App *app);   /* update + draw current screen */
 void app_set_music_dir(App *app, const char *dir);
+void ui_keyboard_set(bool on);   /* teclado en pantalla (Android) */
 
 #endif

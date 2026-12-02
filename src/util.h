@@ -61,6 +61,7 @@ char *make_temp_path(const char *prefix);
 
 /* utils */
 unsigned long long fnv1a(const char *s);
+void util_mkdir_p(const char *path);
 char *str_dup(const char *s);
 
 #endif

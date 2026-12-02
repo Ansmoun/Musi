@@ -7,6 +7,7 @@
 #include "cover.h"
 #include "diag.h"
 #include "imgload.h"
+#include "platform_input.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -45,9 +46,117 @@ static const Color RANK_COLOR[6] = {
 
 /* ------------------------------ helpers ------------------------------ */
 
+/* lienzo virtual (Android): toda la UI se disena para 720 px de ancho y se
+ * escala a la pantalla completa del dispositivo, sea cual sea su aspecto;
+ * el tamaño real del dispositivo se usa al completo (sin barras negras) y
+ * se recalcula en vivo si cambia (teclado en pantalla, rotacion, etc.) */
+static RenderTexture2D g_virt_rt;
+static int g_vw = 0, g_vh = 0;
+static bool g_kb_on = false;
+
+#define VIRT_W 720
+
+/* dimensiones del lienzo de la UI: reales en escritorio, virtuales dentro
+ * del RenderTexture en Android */
+int ui_w(void)
+{
+#if defined(PLATFORM_ANDROID)
+    return g_vw > 0 ? g_vw : GetScreenWidth();
+#else
+    return GetScreenWidth();
+#endif
+}
+
+int ui_h(void)
+{
+#if defined(PLATFORM_ANDROID)
+    return g_vh > 0 ? g_vh : GetScreenHeight();
+#else
+    return GetScreenHeight();
+#endif
+}
+
+static bool ui_virt_begin(void)
+{
+#if defined(PLATFORM_ANDROID)
+    int sw = GetScreenWidth(), sh = GetScreenHeight();
+    if (sw < 1 || sh < 1) return false;
+    int vh = (int)(VIRT_W * sh / sw + 0.5f);
+    if (vh < 640) vh = 640;
+    if (g_virt_rt.id == 0 || g_vw != VIRT_W || g_vh != vh) {
+        if (g_virt_rt.id > 0) UnloadRenderTexture(g_virt_rt);
+        g_virt_rt = LoadRenderTexture(VIRT_W, vh);
+        g_vw = VIRT_W;
+        g_vh = vh;
+    }
+    if (g_virt_rt.id == 0) return false;
+    BeginTextureMode(g_virt_rt);
+    return true;
+#else
+    (void)g_virt_rt;
+    (void)g_vw;
+    (void)g_vh;
+    return false;
+#endif
+}
+
+static void ui_virt_end(bool blit)
+{
+#if defined(PLATFORM_ANDROID)
+    if (!blit || g_virt_rt.id == 0) return;
+    EndTextureMode();
+    int sw = GetScreenWidth(), sh = GetScreenHeight();
+    ClearBackground(BLACK);
+    DrawTexturePro(g_virt_rt.texture,
+                   (Rectangle){ 0, 0, (float)g_vw, -(float)g_vh },
+                   (Rectangle){ 0, 0, (float)sw, (float)sh },
+                   (Vector2){ 0, 0 }, 0.0f, WHITE);
+#else
+    (void)blit;
+#endif
+}
+
+Vector2 ui_mouse_virt(void)
+{
+    Vector2 m = GetMousePosition();
+#if defined(PLATFORM_ANDROID)
+    if (g_vw > 0) {
+        int sw = GetScreenWidth(), sh = GetScreenHeight();
+        if (sw > 0 && sh > 0) {
+            m.x = m.x * g_vw / (float)sw;
+            m.y = m.y * g_vh / (float)sh;
+        }
+    }
+#endif
+    return m;
+}
+
+Vector2 ui_touch_virt(int index)
+{
+    Vector2 t = GetTouchPosition(index);
+#if defined(PLATFORM_ANDROID)
+    if (g_vw > 0) {
+        int sw = GetScreenWidth(), sh = GetScreenHeight();
+        if (sw > 0 && sh > 0) {
+            t.x = t.x * g_vw / (float)sw;
+            t.y = t.y * g_vh / (float)sh;
+        }
+    }
+#endif
+    return t;
+}
+
+void ui_keyboard_set(bool on)
+{
+    if (on == g_kb_on) return;
+    g_kb_on = on;
+    if (on) platform_keyboard_show();
+    else platform_keyboard_hide();
+}
+
 static void center_text(const char *s, int y, int size, Color c)
 {
-    text_draw(s, GetScreenWidth() / 2 - text_measure(s, size) / 2, y, size, c);
+    text_draw(s, ui_w() / 2 - text_measure(s, size) / 2, y, size, c);
 }
 
 static float clamp01f(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
@@ -417,7 +526,7 @@ void app_shutdown(App *app)
 
 static void draw_menu_bg(float time)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     ClearBackground(BG_COL);
 
     /* resplandor superior */
@@ -527,7 +636,7 @@ static void panel(Rectangle r, unsigned char alpha)
 
 static bool ui_button(Rectangle r, const char *label, int fs, bool selected)
 {
-    Vector2 m = GetMousePosition();
+    Vector2 m = ui_mouse_virt();
     bool h = CheckCollisionPointRec(m, r);
     bool act = selected || h;
     Color fill = act ? (Color){ 150, 110, 255, 64 } : PANEL_HI;
@@ -542,7 +651,7 @@ static bool ui_button(Rectangle r, const char *label, int fs, bool selected)
 
 static bool ui_chip(Rectangle r, const char *label, bool active, int fs)
 {
-    Vector2 m = GetMousePosition();
+    Vector2 m = ui_mouse_virt();
     bool h = CheckCollisionPointRec(m, r);
     Color fill = active ? ACCENT_SOFT : PANEL_HI;
     if (h) fill = (Color){ 150, 110, 255, 110 };
@@ -582,7 +691,7 @@ static bool chart_stats(const char *song, Difficulty d, int lanes,
 static void draw_title(App *app)
 {
     app->title_time += GetFrameTime();
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     bool portrait = h > w;
     draw_menu_bg(app->title_time);
 
@@ -707,7 +816,7 @@ static void draw_title(App *app)
             else if (app->title_sel == 1) app->screen = SCR_OPTIONS;
             else app->quit_confirm = true;
         }
-        if (IsKeyPressed(KEY_ESCAPE)) {
+        if (ui_back_pressed()) {
             sfx_play(SFX_BACK, 0.8f);
             app->quit_confirm = true;
         }
@@ -743,7 +852,7 @@ static void draw_title(App *app)
 
 static void draw_browser(App *app)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     draw_menu_bg((float)GetTime() * 0.4f);
     browser_rebuild_view(app);
     int n = app->fview_n;
@@ -754,8 +863,9 @@ static void draw_browser(App *app)
 
     bool filter_active = app->filter[0] != 0;
     bool was_editing = filter_active;   /* backspace borra; solo navega atras si no hay texto */
-    if (IsKeyPressed(KEY_ESCAPE)) {
+    if (ui_back_pressed()) {
         sfx_play(SFX_BACK, 0.8f);
+        ui_keyboard_set(false);
         if (filter_active || app->filter_mode != 0) {
             app->filter[0] = 0;
             app->filter_mode = 0;
@@ -767,7 +877,7 @@ static void draw_browser(App *app)
 
     /* busqueda por texto (filtra la lista) */
     int ch;
-    while ((ch = GetCharPressed()) > 0) {
+    while ((ch = platform_next_char()) > 0) {
         if (ch >= 32 && ch < 127 && strlen(app->filter) < sizeof(app->filter) - 1) {
             size_t len = strlen(app->filter);
             app->filter[len] = (char)ch;
@@ -840,6 +950,7 @@ static void draw_browser(App *app)
     if (ui_button(back_btn, "< Menu", 18, false) ||
         (IsKeyPressed(KEY_BACKSPACE) && !was_editing && !bs_guard)) {
         sfx_play(SFX_BACK, 0.8f);
+        ui_keyboard_set(false);
         app->screen = SCR_TITLE;
     }
     center_text("ELIGE UNA CANCION", 30, 28, TEXT_MAIN);
@@ -852,6 +963,10 @@ static void draw_browser(App *app)
 
     /* fila 2: buscador (caja propia, bien visible) + filtros + dificultad */
     Rectangle search = { 40, 76, 300, 38 };
+    /* teclado en pantalla: se abre al tocar el buscador y se cierra al tocar
+     * cualquier otra parte (en escritorio, ui_keyboard_set es no-op) */
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        ui_keyboard_set(CheckCollisionPointRec(ui_mouse_virt(), search));
     DrawRectangleRounded(search, 0.4f, 8,
                          filter_active ? (Color){ 150, 110, 255, 55 }
                                        : (Color){ 255, 255, 255, 22 });
@@ -892,18 +1007,28 @@ static void draw_browser(App *app)
     }
     if (n == 0) {
         if (app->song_count == 0) {
-            center_text("No hay canciones aqui.", (int)list.y + (int)list.height / 2 - 40, 22, TEXT_SUB);
+            center_text("No hay canciones aqui.", (int)list.y + (int)list.height / 2 - 70, 22, TEXT_SUB);
+#if defined(PLATFORM_ANDROID)
+            center_text("Concede el permiso de audio y reinicia, o prueba otra carpeta en Opciones.",
+                        (int)list.y + (int)list.height / 2 - 38, 15, TEXT_SUB);
+#else
             char hint[600];
             snprintf(hint, sizeof(hint),
                      "Configura tu directorio en Opciones (tecla O) o arrastra archivos a la ventana.");
-            center_text(hint, (int)list.y + (int)list.height / 2, 16, TEXT_SUB);
+            center_text(hint, (int)list.y + (int)list.height / 2 - 38, 16, TEXT_SUB);
+#endif
+            Rectangle rb = { list.x + list.width / 2 - 110, (float)list.y + list.height / 2 + 4, 220, 44 };
+            if (ui_button(rb, "Reintentar", 18, false)) {
+                sfx_play(SFX_CLICK, 0.7f);
+                load_music_dir(app);
+            }
         } else {
             center_text("Sin coincidencias.", (int)list.y + (int)list.height / 2 - 20, 20, TEXT_SUB);
             center_text("Escribe para buscar; BACKSPACE borra; ESC limpia el filtro.",
                         (int)list.y + (int)list.height / 2 + 10, 15, TEXT_SUB);
         }
     } else {
-        Vector2 m = GetMousePosition();
+        Vector2 m = ui_mouse_virt();
 
         /* caja deslizante de seleccion */
         static float bs_y = 0, bs_x = 0;
@@ -1084,7 +1209,7 @@ static void draw_browser(App *app)
 
 static void draw_songinfo(App *app)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     draw_menu_bg((float)GetTime() * 0.4f);
 
     if (app->fview_n <= 0) { app->screen = SCR_BROWSER; return; }
@@ -1092,7 +1217,12 @@ static void draw_songinfo(App *app)
     const char *song = app->songs[csi];
     int lanes = key_mode_lanes(app->config.key_mode);
 
-    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE)) {
+    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACK)) {
+        sfx_play(SFX_BACK, 0.8f);
+        app->screen = SCR_BROWSER;
+        return;
+    }
+    if (ui_button((Rectangle){ 24, 12, 110, 38 }, "< Atras", 18, false)) {
         sfx_play(SFX_BACK, 0.8f);
         app->screen = SCR_BROWSER;
         return;
@@ -1245,7 +1375,7 @@ static void draw_songinfo(App *app)
 
 static void draw_options(App *app)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     draw_menu_bg((float)GetTime() * 0.4f);
 
     /* modal de directorio de musica */
@@ -1253,8 +1383,9 @@ static void draw_options(App *app)
     static char dir_buf[512];
     static bool dir_invalid = false;
     if (dir_modal) {
+        ui_keyboard_set(true);
         int c;
-        while ((c = GetCharPressed()) > 0) {
+        while ((c = platform_next_char()) > 0) {
             if (c >= 32 && c < 127 && strlen(dir_buf) < sizeof(dir_buf) - 1) {
                 size_t len = strlen(dir_buf);
                 dir_buf[len] = (char)c;
@@ -1267,7 +1398,7 @@ static void draw_options(App *app)
             if (len > 0) dir_buf[len - 1] = 0;
             dir_invalid = false;
         }
-        if (IsKeyPressed(KEY_ESCAPE)) dir_modal = false;
+        if (ui_back_pressed()) { dir_modal = false; ui_keyboard_set(false); }
         if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
             if (dir_buf[0] && DirectoryExists(dir_buf)) {
                 app_set_music_dir(app, dir_buf);
@@ -1303,7 +1434,7 @@ static void draw_options(App *app)
     static int sel = 0;
     if (sel >= rows) sel = 0;
 
-    if (IsKeyPressed(KEY_ESCAPE) ||
+    if (ui_back_pressed() ||
         ((IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && sel != R_DIR)) {
         sfx_play(SFX_BACK, 0.8f);
         config_save(&app->config);
@@ -1342,7 +1473,7 @@ static void draw_options(App *app)
 
     int left = IsKeyPressed(KEY_LEFT) ? -1 : IsKeyPressed(KEY_RIGHT) ? 1 : 0;
 
-    Vector2 m = GetMousePosition();
+    Vector2 m = ui_mouse_virt();
     for (int i = 0; i < rows; i++) {
         if (CheckCollisionPointRec(m, row_rect[i]) && sel != i) {
             sel = i;
@@ -1549,7 +1680,7 @@ static void analyze_do(App *app)
 
 static void draw_analyze(App *app)
 {
-    int h = GetScreenHeight();
+    int h = ui_h();
     draw_menu_bg((float)GetTime() * 0.4f);
     center_text("Analizando y generando el chart...", h / 2 - 40, 24, TEXT_MAIN);
     center_text(GetFileName(app->current_song), h / 2, 17, TEXT_SUB);
@@ -1588,7 +1719,7 @@ static void enter_results(App *app)
 
 static void draw_results(App *app)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     draw_menu_bg((float)GetTime() * 0.4f);
     app->result_time += GetFrameTime();
     float t = app->result_time;
@@ -1693,7 +1824,7 @@ static void draw_results(App *app)
         app->analyze_started = false;
         app->analyze_err[0] = 0;
     }
-    if (b2 || IsKeyPressed(KEY_ESCAPE)) {
+    if (b2 || IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACK)) {
         sfx_play(SFX_BACK, 0.8f);
         if (app->chart) { chart_free(app->chart); app->chart = NULL; }
         if (app->song_data) { song_data_free(app->song_data); app->song_data = NULL; }
@@ -1706,15 +1837,15 @@ static void draw_results(App *app)
 
 static void draw_error(App *app)
 {
-    int h = GetScreenHeight();
+    int h = ui_h();
     ClearBackground((Color){ 26, 14, 19, 255 });
-    Rectangle card = { (float)GetScreenWidth() / 2 - 300, (float)h / 2 - 130, 600, 260 };
+    Rectangle card = { (float)ui_w() / 2 - 300, (float)h / 2 - 130, 600, 260 };
     panel(card, 250);
     center_text("Algo salio mal", h / 2 - 92, 26, (Color){ 255, 120, 130, 255 });
     center_text(GetFileName(app->current_song), h / 2 - 50, 17, TEXT_SUB);
     center_text(app->analyze_err, h / 2 - 16, 16, TEXT_MAIN);
     center_text("[ENTER/ESC] volver", h / 2 + 48, 16, TEXT_SUB);
-    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_ESCAPE)) {
+    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || ui_back_pressed()) {
         sfx_play(SFX_BACK, 0.8f);
         load_music_dir(app);
         app->screen = SCR_BROWSER;
@@ -1725,6 +1856,8 @@ static void draw_error(App *app)
 
 void app_frame(App *app)
 {
+    bool blit = ui_virt_begin();
+
     static const char *names[] = {
         [SCR_TITLE] = "titulo",   [SCR_BROWSER] = "browser",
         [SCR_SONGINFO] = "cancion", [SCR_OPTIONS] = "opciones",
@@ -1737,6 +1870,7 @@ void app_frame(App *app)
     if ((int)app->screen != last_screen) {
         last_screen = (int)app->screen;
         fade = 1.0f;
+        ui_keyboard_set(false);
         diag_step("pantalla=%s", names[last_screen] ? names[last_screen] : "?");
     }
     fade -= GetFrameTime() * 3.2f;
@@ -1784,6 +1918,8 @@ void app_frame(App *app)
     /* transicion: fundido de entrada en cada pantalla */
     if (fade > 0 && app->screen != SCR_GAME) {
         Color c = { 8, 7, 13, (unsigned char)(255 * ease_out(fade)) };
-        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), c);
+        DrawRectangle(0, 0, ui_w(), ui_h(), c);
     }
+
+    ui_virt_end(blit);
 }

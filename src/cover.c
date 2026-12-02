@@ -205,11 +205,8 @@ bool cover_cache_base(const char *song_path, char *out, size_t out_cap)
     char dir[600];
     snprintf(dir, sizeof(dir), "%s/covers", cache);
     free(cache);
-    if (system(NULL)) {
-        char cmd[700];
-        snprintf(cmd, sizeof(cmd), "mkdir -p '%s'", dir);
-        if (system(cmd) != 0) return false;
-    }
+    /* mkdir nativo: system() no es fiable en el sandbox de Android */
+    util_mkdir_p(dir);
 
     char key[700];
     snprintf(key, sizeof(key), "%s|%llu", song_path,

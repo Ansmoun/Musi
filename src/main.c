@@ -143,7 +143,9 @@ int main(int argc, char **argv)
     diag_step("flags=0x%x (vsync=%d)", flags, (flags & FLAG_VSYNC_HINT) ? 1 : 0);
     SetConfigFlags(flags);
 #if defined(PLATFORM_ANDROID)
-    InitWindow(720, 1280, "Musi");
+    /* 0x0: usar la resolucion nativa completa del panel; la UI se dibuja en
+     * un lienzo virtual 720xH (ui.c) y se escala sin barras negras */
+    InitWindow(0, 0, "Musi");
 #else
     InitWindow(1280, 720, "Musi - tu musica, tu ritmo");
 #endif

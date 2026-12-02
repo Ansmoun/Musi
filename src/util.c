@@ -1,5 +1,6 @@
 /* util.c - config, scores, song discovery, paths */
 #include "util.h"
+#include "diag.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,8 @@ static void mkdir_p(const char *path)
     }
     mkdir(tmp, 0755);
 }
+
+void util_mkdir_p(const char *path) { mkdir_p(path); }
 
 char *user_config_dir(void)
 {
@@ -312,7 +315,11 @@ void scores_record(const char *path, Difficulty d, int lanes, int score, float a
     snprintf(fpath, sizeof(fpath), "%s/scores.db", dir);
     free(dir);
     FILE *f = fopen(fpath, "w");
-    if (!f) return;
+    if (!f) {
+        diag_step("puntuaciones: NO se pudo escribir %s", fpath);
+        return;
+    }
+    diag_step("puntuaciones: guardadas en %s", fpath);
     fprintf(f, "#v2\n");
     for (int i = 0; i < g_score_count; i++)
         fprintf(f, "%s|%d|%g|%d|%d|%d\n", g_scores[i].key, g_scores[i].score,
@@ -419,9 +426,12 @@ char **list_songs(const char *dir, int *out_count)
     *out_count = 0;
     int cap = 32, count = 0;
     char **list = malloc(sizeof(char *) * cap);
+    diag_step("escaneo: dir=%s existe=%d", dir,
+              dir ? (access(dir, R_OK) == 0) : 0);
     list_songs_walk(dir, 0, &list, &count, &cap);
     qsort(list, (size_t)count, sizeof(char *), cmp_str);
     *out_count = count;
+    diag_step("escaneo: %d canciones encontradas", count);
     return list;
 }
 

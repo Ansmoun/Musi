@@ -5,6 +5,7 @@
 #include "text.h"
 #include "sfx.h"
 #include "imgload.h"
+#include "platform_input.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -99,6 +100,7 @@ struct GameState {
 
     float     lane_flash[MAX_LANES];
     float     key_hold[MAX_LANES];
+    bool      touch_lane[MAX_LANES];  /* carriles tocados en el frame anterior */
     float     judge_timer;
     Judgment  last_judg;
     float     combo_pop;
@@ -133,8 +135,8 @@ static float pulse_at(const GameState *g, double t)
 
 static Rectangle highway_rect(void)
 {
-    float w = (float)GetScreenWidth();
-    float h = (float)GetScreenHeight();
+    float w = (float)ui_w();
+    float h = (float)ui_h();
     /* pantalla vertical (Android): carretera centrada al estilo osu!mania
      * movil; el HUD pasa al borde superior */
     if (h > w) {
@@ -151,8 +153,8 @@ static Rectangle highway_rect(void)
 static Rectangle side_rect(void)
 {
     Rectangle hw = highway_rect();
-    float w = (float)GetScreenWidth();
-    float h = (float)GetScreenHeight();
+    float w = (float)ui_w();
+    float h = (float)ui_h();
     return (Rectangle){ hw.x + hw.width + 26.0f, 40.0f, w - hw.x - hw.width - 54.0f,
                         h - 80.0f };
 }
@@ -161,7 +163,7 @@ static float lane_width(int lanes) { return highway_rect().width / (float)lanes;
 
 static float receptor_y(void)
 {
-    return (float)GetScreenHeight() - 96.0f;
+    return (float)ui_h() - 96.0f;
 }
 
 static float lane_center_x(int lane, int lanes)
@@ -392,7 +394,7 @@ GameStatus game_update(GameState *g)
 {
     float dt = GetFrameTime();
 
-    if (IsKeyPressed(KEY_ESCAPE)) {
+    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACK)) {
         if (g->paused) {
             g->paused = false;
             if (!g->audio_started)
@@ -459,22 +461,42 @@ GameStatus game_update(GameState *g)
         }
     }
 
-    /* input */
+    /* input: teclado + toque en pantalla (Android). Cada dedo sobre la
+     * carretera activa su carril; entradas simultaneas = acordes */
     int mode = g->cfg.key_mode;
     if (mode < 0 || mode > 2) mode = 1;
+
+    Rectangle hw = highway_rect();
+    float lw = lane_width(g->lanes);
+    bool lane_touched[MAX_LANES] = { false };
+    int tc = GetTouchPointCount();
+    for (int i = 0; i < tc && i < MAX_LANES * 2; i++) {
+        Vector2 t = ui_touch_virt(i);
+        float rel = (t.x - hw.x) / lw;
+        if (rel < -0.5f || rel > (float)g->lanes + 0.5f) continue;
+        int lane = (int)floorf(rel);
+        if (lane < 0) lane = 0;
+        if (lane >= g->lanes) lane = g->lanes - 1;
+        lane_touched[lane] = true;
+    }
+
     for (int l = 0; l < g->lanes; l++) {
         int k1 = KEYMAP_PRIMARY[mode][l];
         int k2 = KEYMAP_ALT[mode][l];
-        if ((k1 > 0 && IsKeyPressed(k1)) || (k2 > 0 && IsKeyPressed(k2))) {
+        bool press = (k1 > 0 && IsKeyPressed(k1)) || (k2 > 0 && IsKeyPressed(k2));
+        bool touch_press = lane_touched[l] && !g->touch_lane[l];
+        if (press || touch_press) {
             if (!try_hit(g, l)) {
-                /* ghost tap: tecla sin tab cerca cuenta como miss (sin
+                /* ghost tap: tecla/dedo sin tab cerca cuenta como miss (sin
                  * romper combo, sin score, sin efectos) */
                 g->counts[3]++;
                 g->last_judg = JUDG_MISS;
                 g->judge_timer = 0.8f;
             }
         }
-        g->key_hold[l] = ((k1 > 0 && IsKeyDown(k1)) || (k2 > 0 && IsKeyDown(k2))) ? 1.0f : 0.0f;
+        g->key_hold[l] = ((k1 > 0 && IsKeyDown(k1)) || (k2 > 0 && IsKeyDown(k2)) ||
+                          lane_touched[l]) ? 1.0f : 0.0f;
+        g->touch_lane[l] = lane_touched[l];
     }
     check_misses(g);
     update_holds(g, dt);
@@ -499,7 +521,7 @@ GameStatus game_update(GameState *g)
 static void draw_cover_bg(const GameState *g, float pulse)
 {
     if (g->cover.id <= 0) return;
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     float tw = (float)g->cover.width, th = (float)g->cover.height;
     if (tw < 1 || th < 1) return;
     float scale = fmaxf(w / tw, h / th) * (1.0f + pulse * 0.035f);
@@ -519,7 +541,7 @@ static void draw_background(const GameState *g)
     ClearBackground((Color){ 16, 15, 24, 255 });
     float pulse = pulse_at(g, g->song_time);
     draw_cover_bg(g, pulse);
-    float w = (float)GetScreenWidth(), h = (float)GetScreenHeight();
+    float w = (float)ui_w(), h = (float)ui_h();
     float rad = 240.0f + pulse * 180.0f;
     Color glow = { 90, 60, 160, (unsigned char)(36 + pulse * 50) };
     DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, ((Color){ 16, 15, 24, 0 }));
@@ -697,7 +719,7 @@ static void draw_fx(const GameState *g)
 
 static void draw_hud(const GameState *g)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
 
     /* progress bar */
     float prog = 0.0f;
@@ -790,8 +812,8 @@ static void draw_error_bar(const GameState *g)
         cy = side.y + side.height - 26.0f;
         half = side.width / 2.0f - 30.0f;
     } else {
-        cx = (float)GetScreenWidth() / 2.0f;
-        cy = (float)GetScreenHeight() - 16.0f;
+        cx = (float)ui_w() / 2.0f;
+        cy = (float)ui_h() - 16.0f;
         half = 160.0f;
     }
     Color line = { 255, 255, 255, 40 };
@@ -816,7 +838,7 @@ static void draw_game(GameState *g, float dt)
     draw_background(g);
     if (g->cfg.dim > 0.0f) {
         Color d = { 5, 4, 10, (unsigned char)(200.0f * g->cfg.dim) };
-        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), d);
+        DrawRectangle(0, 0, ui_w(), ui_h(), d);
     }
     draw_highway(g->lanes);
     draw_notes(g);
@@ -828,7 +850,7 @@ static void draw_game(GameState *g, float dt)
 
 static void draw_pause_overlay(GameState *g)
 {
-    int w = GetScreenWidth(), h = GetScreenHeight();
+    int w = ui_w(), h = ui_h();
     DrawRectangle(0, 0, w, h, (Color){ 8, 8, 14, 190 });
     const char *title = "PAUSA";
     int fs = 42;
@@ -838,7 +860,7 @@ static void draw_pause_overlay(GameState *g)
     int prev_sel = g->pause_sel;
     for (int i = 0; i < 3; i++) {
         Rectangle br = { (float)w / 2 - 170, (float)h / 2 - 66 + i * 64, 340, 50 };
-        Vector2 m = GetMousePosition();
+        Vector2 m = ui_mouse_virt();
         bool hov = CheckCollisionPointRec(m, br);
         if (hov && i != g->pause_sel) g->pause_sel = i;
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
