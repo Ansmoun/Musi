@@ -298,12 +298,57 @@ static void draw_menu_bg(float time)
     }
 }
 
+static void quad_corners(Rectangle r, float deg, Vector2 out[4])
+{
+    Vector2 c = { r.x + r.width / 2, r.y + r.height / 2 };
+    float s = sinf(deg * DEG2RAD), co = cosf(deg * DEG2RAD);
+    Vector2 pts[4] = {
+        { r.x, r.y }, { r.x + r.width, r.y },
+        { r.x + r.width, r.y + r.height }, { r.x, r.y + r.height }
+    };
+    for (int i = 0; i < 4; i++) {
+        float dx = pts[i].x - c.x, dy = pts[i].y - c.y;
+        out[i].x = c.x + dx * co - dy * s;
+        out[i].y = c.y + dx * s + dy * co;
+    }
+}
+
+static void fill_quad(const Vector2 *c, Color col)
+{
+    DrawTriangle(c[0], c[1], c[2], col);
+    DrawTriangle(c[0], c[2], c[1], col);
+    DrawTriangle(c[0], c[2], c[3], col);
+    DrawTriangle(c[0], c[3], c[2], col);
+}
+
+static void stroke_quad(const Vector2 *c, float th, Color col)
+{
+    for (int i = 0; i < 4; i++) DrawLineEx(c[i], c[(i + 1) % 4], th, col);
+}
+
+static float ease_toward(float cur, float target, float dt, float speed)
+{
+    return cur + (target - cur) * (1.0f - expf(-speed * dt));
+}
+
 static void panel(Rectangle r, unsigned char alpha)
 {
-    Color fill = PANEL_COL;
-    fill.a = alpha;
-    DrawRectangleRounded(r, 0.08f, 10, fill);
-    DrawRectangleRoundedLinesEx(r, 0.08f, 10, 1.4f, PANEL_BORDER);
+    const float tilt = 1.3f;   /* perspectiva sutil, todos los paneles igual */
+    Vector2 c[4];
+    quad_corners(r, tilt, c);
+    Vector2 sh[4];
+    for (int i = 0; i < 4; i++) { sh[i].x = c[i].x + 12; sh[i].y = c[i].y + 18; }
+    Color scol = { 0, 0, 0, (unsigned char)(alpha / 2) };
+    fill_quad(sh, scol);
+    Color fc = PANEL_COL;
+    fc.a = alpha;
+    fill_quad(c, fc);
+    stroke_quad(c, 1.4f, PANEL_BORDER);
+    Color hi = { 255, 255, 255, 24 };
+    DrawLineEx(c[0], c[1], 2.0f, hi);
+    Color edge = ACCENT_SOFT;
+    edge.a = 60;
+    DrawLineEx(c[3], c[0], 2.0f, edge);
 }
 
 static bool ui_button(Rectangle r, const char *label, int fs, bool selected)
@@ -387,6 +432,19 @@ static void draw_title(App *app)
         btns[i] = (Rectangle){ (float)w / 2 - 170, (float)h / 2 - 6 + i * 74, 340, 56 };
 
     if (!app->quit_confirm) {
+        /* caja deslizante de seleccion */
+        static float ts_y = 0, ts_x = 0;
+        static int ts_last = -1;
+        float dt = GetFrameTime();
+        Rectangle tb = btns[app->title_sel];
+        if (ts_last < 0) { ts_y = tb.y; ts_x = tb.x - 14; ts_last = app->title_sel; }
+        if (ts_last != app->title_sel) { ts_x = tb.x - 44; ts_last = app->title_sel; }
+        ts_y = ease_toward(ts_y, tb.y, dt, 13);
+        ts_x = ease_toward(ts_x, tb.x - 14, dt, 13);
+        Rectangle frame = { ts_x, ts_y - 6, tb.width + 28, tb.height + 12 };
+        DrawRectangleRounded(frame, 0.3f, 10, (Color){ 150, 110, 255, 22 });
+        DrawRectangleRoundedLinesEx(frame, 0.3f, 10, 1.6f, ACCENT_SOFT);
+
         int prev = app->title_sel;
         if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) app->title_sel = (app->title_sel + 2) % 3;
         if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) app->title_sel = (app->title_sel + 1) % 3;
@@ -582,14 +640,31 @@ static void draw_browser(App *app)
         }
     } else {
         Vector2 m = GetMousePosition();
+
+        /* caja deslizante de seleccion */
+        static float bs_y = 0, bs_x = 0;
+        static int bs_last = -1;
+        float bdt = GetFrameTime();
+        int syy = (int)list.y + 10 + (app->song_sel - first) * (int)row_h;
+        Rectangle brow = { list.x + 10, (float)syy, list.width - 20, row_h - 8 };
+        if (bs_last < 0) { bs_y = brow.y; bs_x = brow.x; bs_last = app->song_sel; }
+        if (bs_last != app->song_sel) { bs_x = brow.x - 24; bs_last = app->song_sel; }
+        if (app->song_sel >= first && app->song_sel < first + visible) {
+            bs_y = ease_toward(bs_y, brow.y, bdt, 14);
+            bs_x = ease_toward(bs_x, brow.x, bdt, 14);
+            DrawRectangleRounded((Rectangle){ bs_x, bs_y, brow.width, brow.height }, 0.25f, 8,
+                                 (Color){ 150, 110, 255, 44 });
+            DrawRectangleRoundedLinesEx((Rectangle){ bs_x, bs_y, brow.width, brow.height }, 0.25f, 8,
+                                        1.5f, ACCENT_SOFT);
+        }
+
         int yy = (int)list.y + 10;
         for (int i = first; i < n && i < first + visible; i++, yy += (int)row_h) {
             int si = app->fview[i];
             Rectangle row = { list.x + 10, (float)yy, list.width - 20, row_h - 8 };
             bool sel = i == app->song_sel;
             bool hov = CheckCollisionPointRec(m, row);
-            if (sel) DrawRectangleRounded(row, 0.25f, 8, (Color){ 150, 110, 255, 44 });
-            else if (hov) DrawRectangleRounded(row, 0.25f, 8, (Color){ 255, 255, 255, 10 });
+            if (!sel && hov) DrawRectangleRounded(row, 0.25f, 8, (Color){ 255, 255, 255, 10 });
             /* franja de color */
             Rectangle stripe = { row.x + 6, row.y + 8, 5, row.height - 16 };
             Color sc = STRIPE[si % 5];
@@ -903,6 +978,21 @@ static void draw_options(App *app)
         "mas alto = notas tarde (si te suena adelantado, subelo)",
         " atenua el fondo durante la partida"
     };
+
+    /* caja deslizante de seleccion */
+    {
+        static float os_y = 0, os_x = 0;
+        static int os_last = -1;
+        float odt = GetFrameTime();
+        Rectangle tr = row_rect[sel];
+        if (os_last < 0) { os_y = tr.y; os_x = tr.x - 10; os_last = sel; }
+        if (os_last != sel) { os_x = tr.x - 40; os_last = sel; }
+        os_y = ease_toward(os_y, tr.y, odt, 13);
+        os_x = ease_toward(os_x, tr.x - 10, odt, 13);
+        Rectangle of_ = { os_x, os_y - 4, tr.width + 20, tr.height + 8 };
+        DrawRectangleRounded(of_, 0.22f, 10, (Color){ 150, 110, 255, 18 });
+        DrawRectangleRoundedLinesEx(of_, 0.22f, 10, 1.6f, ACCENT_SOFT);
+    }
 
     for (int i = 0; i < rows; i++) {
         int y = ys[i];
