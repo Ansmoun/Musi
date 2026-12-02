@@ -62,7 +62,7 @@ done
 
 echo "== 4/7 libmusi.so =="
 $CC -shared -Wl,--wrap=fopen -o build/android/libmusi.so $OBJS \
-    "$RAYLIB_SRC/libraylib.a" -landroid -lEGL -lGLESv2 -lOpenSLES -lm -latomic
+    "$RAYLIB_SRC/libraylib.a" -landroid -lEGL -lGLESv2 -lOpenSLES -llog -lm -latomic
 
 echo "== 5/7 recursos y APK base =="
 rm -rf build/apk_assets build/apk_stage
