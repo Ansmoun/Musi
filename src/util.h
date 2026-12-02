@@ -13,6 +13,8 @@ typedef struct {
     int   key_mode;       /* 0 = 3K, 1 = 4K, 2 = 5K */
     float sfx_volume;     /* 0..1 efectos (juicios y menus) */
     float dim;            /* 0..1 oscurecer fondo en el juego */
+    int   doubles;        /* 0/1: permitir tabs dobles en el chart */
+    int   holds;          /* 0/1: permitir notas sostenidas en el chart */
     char  music_dir[512];
 } Config;
 
@@ -36,14 +38,17 @@ void scores_shutdown(void);
 char **list_songs(const char *dir, int *out_count);
 bool   is_audio_file(const char *name);
 
-/* Cache path for an analyzed song: <cache>/musi/<hash>.chart */
-char *chart_cache_path(const char *song_path, Difficulty d, int lanes);
+/* Cache path for an analyzed song: <cache>/musi/<hash>.chart (incluye estilo) */
+char *chart_cache_path(const char *song_path, Difficulty d, int lanes,
+                       int doubles, int holds);
 /* key modes: 0 = 3K, 1 = 4K, 2 = 5K */
 int   key_mode_lanes(int mode);
 const char *key_mode_name(int mode);
 const char *key_mode_keys(int mode);
 const BestScore *scores_find(const char *path, Difficulty d, int lanes);
 int   scores_plays_total(const char *path);
+/* mejores marcas globales ordenadas por puntaje (para el menu); devuelve cuantas escribio */
+int   scores_top(BestScore *out, int cap);
 void scores_record(const char *path, Difficulty d, int lanes, int score, float acc,
                    int max_combo, int rank);
 

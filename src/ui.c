@@ -461,9 +461,10 @@ static bool ui_chip(Rectangle r, const char *label, bool active, int fs)
 
 /* estadisticas del chart cacheado (cabecera del archivo .chart) */
 static bool chart_stats(const char *song, Difficulty d, int lanes,
+                        bool doubles, bool holds,
                         int *notes, float *bpm, float *duration)
 {
-    char *cache = chart_cache_path(song, d, lanes);
+    char *cache = chart_cache_path(song, d, lanes, doubles, holds);
     if (!cache) return false;
     FILE *f = fopen(cache, "r");
     free(cache);
@@ -487,26 +488,83 @@ static void draw_title(App *app)
     int w = GetScreenWidth(), h = GetScreenHeight();
     draw_menu_bg(app->title_time);
 
-    /* logo */
+    /* ---- columna izquierda: logo + menu acoplado a la izquierda ---- */
+    const int mx = 72;              /* margen izquierdo del menu */
+    const int mw = 360;             /* ancho de los botones */
+
     float pulse = 0.5f + 0.5f * sinf(app->title_time * 2.0f);
     Color glow = ACCENT;
     glow.a = (unsigned char)(26 + 26 * pulse);
-    DRAW_CIRCLE_GRADIENT(w / 2, h / 2 - 150, 330.0f, glow, ((Color){ 15, 14, 23, 0 }));
+    DRAW_CIRCLE_GRADIENT(mx + 120, 120, 300.0f, glow, ((Color){ 15, 14, 23, 0 }));
 
-    int fs = 112;
+    int fs = 96;
     const char *name = "MUSI";
-    int tw = text_measure(name, fs);
-    text_draw(name, w / 2 - tw / 2 + 5, h / 2 - 236, fs, (Color){ 0, 0, 0, 140 });
-    text_draw(name, w / 2 - tw / 2, h / 2 - 240, fs, TEXT_MAIN);
-    float bar_w = 120.0f + 60.0f * pulse;
-    DrawRectangle(w / 2 - (int)bar_w / 2, h / 2 - 112, (int)bar_w, 5, ACCENT);
-    center_text("TU MUSICA, TU RITMO", h / 2 - 84, 22, ACCENT2);
+    text_draw(name, mx + 5, 78, fs, (Color){ 0, 0, 0, 140 });
+    text_draw(name, mx, 74, fs, TEXT_MAIN);
+    float bar_w = 110.0f + 50.0f * pulse;
+    DrawRectangle(mx, 182, (int)bar_w, 5, ACCENT);
+    text_draw("TU MUSICA, TU RITMO", mx, 202, 20, ACCENT2);
 
     /* botones */
     const char *items[3] = { "JUGAR", "OPCIONES", "SALIR" };
     Rectangle btns[3];
     for (int i = 0; i < 3; i++)
-        btns[i] = (Rectangle){ (float)w / 2 - 170, (float)h / 2 - 6 + i * 74, 340, 56 };
+        btns[i] = (Rectangle){ mx, 300 + i * 76, mw, 58 };
+
+    /* ---- panel derecho: mejores puntajes de la biblioteca ---- */
+    Rectangle rp = { mx + mw + 70, 74, (float)w - (mx + mw + 70) - 64, (float)h - 148 };
+    panel(rp, 205);
+    {
+        int rx = (int)rp.x + 26;
+        text_draw("MEJORES PUNTAJES", rx, (int)rp.y + 20, 16, ACCENT2);
+        char stats[160];
+        long total_plays = 0;
+        for (int i = 0; i < app->song_count; i++)
+            total_plays += scores_plays_total(app->songs[i]);
+        snprintf(stats, sizeof(stats), "%d canciones  -  %ld jugadas",
+                 app->song_count, total_plays);
+        text_draw(stats, rx, (int)rp.y + 46, 14, TEXT_SUB);
+        DrawLine(rx, (int)(rp.y + 74), (int)(rp.x + rp.width - 26), (int)(rp.y + 74),
+                 PANEL_BORDER);
+
+        BestScore top[9];
+        int ntop = scores_top(top, 9);
+        if (ntop == 0) {
+            text_draw("Aun no hay records.", rx, (int)rp.y + 100, 17, TEXT_SUB);
+            text_draw("Juega una cancion para empezar", rx, (int)rp.y + 126, 14, TEXT_SUB);
+        }
+        for (int i = 0; i < ntop; i++) {
+            int ry = (int)rp.y + 88 + i * 44;
+            Color rc = RANK_COLOR[top[i].rank];
+            Rectangle rchip = { rx, ry, 44, 28 };
+            DrawRectangleRounded(rchip, 0.35f, 6, (Color){ 255, 255, 255, 14 });
+            int rw2 = text_measure(RANK_NAME[top[i].rank], 16);
+            text_draw(RANK_NAME[top[i].rank], (int)(rchip.x + 22) - rw2 / 2,
+                      (int)rchip.y + 6, 16, rc);
+
+            char nm[256];
+            snprintf(nm, sizeof(nm), "%.180s", top[i].key);
+            char *bar = strchr(nm, '|');
+            if (bar) *bar = 0;
+            char *base = strrchr(nm, '/');
+            base = base ? base + 1 : nm;
+            float avail = rp.width - 26 * 2 - 44 - 150;
+            char shown[256];
+            snprintf(shown, sizeof(shown), "%.240s", base);
+            while (shown[0] && text_measure(shown, 16) > avail)
+                shown[strlen(shown) - 1] = 0;
+            text_draw(shown, rx + 56, ry + 6, 16, TEXT_MAIN);
+
+            char sb[48];
+            snprintf(sb, sizeof(sb), "%d", top[i].score);
+            int sw2 = text_measure(sb, 18);
+            text_draw(sb, (int)(rp.x + rp.width - 26) - sw2, ry + 4, 18, GOLD_COL);
+            char ab[48];
+            snprintf(ab, sizeof(ab), "%.1f%%", top[i].accuracy);
+            int aw = text_measure(ab, 13);
+            text_draw(ab, (int)(rp.x + rp.width - 26) - aw, ry + 26, 13, TEXT_SUB);
+        }
+    }
 
     if (!app->quit_confirm) {
         /* caja deslizante de seleccion */
@@ -547,9 +605,9 @@ static void draw_title(App *app)
         }
         if (IsFileDropped()) handle_dropped(app);
 
-        center_text("Arrastra una cancion (M4A, MP3, FLAC, OGG, WAV) o mira en ./music",
-                    h - 74, 16, TEXT_SUB);
-        center_text("3/4/5 teclas  -  4 dificultades  -  records locales", h - 48, 14, TEXT_SUB);
+        text_draw("Arrastra una cancion (M4A, MP3, FLAC, OGG, WAV)", mx, h - 96, 15, TEXT_SUB);
+        text_draw("o configura tu directorio en Opciones.", mx, h - 74, 15, TEXT_SUB);
+        text_draw("3/4/5 teclas  -  4 dificultades  -  records locales", mx, h - 46, 13, TEXT_SUB);
     } else {
         /* dialogo de salida */
         DrawRectangle(0, 0, w, h, (Color){ 8, 7, 13, 170 });
@@ -570,7 +628,7 @@ static void draw_title(App *app)
         }
     }
 
-    center_text("v1.1", h - 26, 13, (Color){ 120, 118, 140, 160 });
+    text_draw("v1.2", mx, h - 22, 12, (Color){ 120, 118, 140, 160 });
 }
 
 /* ------------------------------ browser ------------------------------ */
@@ -616,10 +674,10 @@ static void draw_browser(App *app)
         }
     }
 
-    /* layout */
-    Rectangle list = { 40, 168, w * 0.58f, (float)h - 238 };
-    Rectangle info = { list.x + list.width + 20, 168, (float)w - list.x - list.width - 60,
-                       (float)h - 238 };
+    /* layout: fila 2 = buscador + filtros + dificultad; paneles debajo */
+    Rectangle list = { 40, 132, w * 0.58f, (float)h - 132 - 58 };
+    Rectangle info = { list.x + list.width + 20, 132, (float)w - list.x - list.width - 60,
+                       (float)h - 132 - 58 };
     float row_h = 52;
     int visible = (int)((list.height - 16) / row_h);
     if (visible < 1) visible = 1;
@@ -634,7 +692,7 @@ static void draw_browser(App *app)
         if (app->song_sel >= n) app->song_sel = n - 1;
         if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
             sfx_play(SFX_CONFIRM, 0.9f);
-            start_analysis(app);
+            app->screen = SCR_SONGINFO;
         }
         float wheel = GetMouseWheelMove();
         app->song_sel -= (int)wheel;
@@ -660,38 +718,47 @@ static void draw_browser(App *app)
         sfx_play(SFX_CLICK, 0.8f);
     }
 
-    /* pills de dificultad */
-    float pill_w = 130;
-    float gap = 12;
-    float total = pill_w * DIFF_COUNT + gap * (DIFF_COUNT - 1);
-    float px = (w - total) / 2;
-    for (int i = 0; i < DIFF_COUNT; i++) {
-        Rectangle pr = { px, 112, pill_w, 34 };
-        if (ui_chip(pr, difficulty_name((Difficulty)i), i == (int)app->config.difficulty, 17)) {
-            app->config.difficulty = (Difficulty)i;
-            sfx_play(SFX_CLICK, 0.7f);
-        }
-        px += pill_w + gap;
+    /* fila 2: buscador (caja propia, bien visible) + filtros + dificultad */
+    Rectangle search = { 40, 76, 300, 38 };
+    DrawRectangleRounded(search, 0.4f, 8,
+                         filter_active ? (Color){ 150, 110, 255, 55 }
+                                       : (Color){ 255, 255, 255, 22 });
+    DrawRectangleRoundedLinesEx(search, 0.4f, 8, filter_active ? 1.8f : 1.4f,
+                                filter_active ? ACCENT : (Color){ 150, 110, 255, 130 });
+    {
+        char sb[96];
+        snprintf(sb, sizeof(sb), "Buscar: %s_", app->filter);
+        text_draw(sb, (int)search.x + 14, (int)search.y + 10, 16,
+                  filter_active ? ACCENT2 : TEXT_SUB);
     }
 
-    /* filtros de biblioteca (izquierda de las pills de dificultad) */
     static const char *mode_names[3] = { "TODAS", "JUGADAS", "NUEVAS" };
     for (int i = 0; i < 3; i++) {
-        Rectangle mr = { 40 + i * 116, 112, 106, 34 };
-        if (ui_chip(mr, mode_names[i], app->filter_mode == i, 15)) {
+        Rectangle mr = { 356 + i * 104, 78, 96, 34 };
+        if (ui_chip(mr, mode_names[i], app->filter_mode == i, 14)) {
             app->filter_mode = i;
             browser_rebuild_view(app);
             sfx_play(SFX_CLICK, 0.7f);
         }
     }
 
+    /* pills de dificultad, alineadas a la derecha */
+    float pill_w = 118;
+    float gap = 8;
+    float total = pill_w * DIFF_COUNT + gap * (DIFF_COUNT - 1);
+    float px = (float)w - 40 - total;
+    for (int i = 0; i < DIFF_COUNT; i++) {
+        Rectangle pr = { px, 78, pill_w, 34 };
+        if (ui_chip(pr, difficulty_name((Difficulty)i), i == (int)app->config.difficulty, 16)) {
+            app->config.difficulty = (Difficulty)i;
+            sfx_play(SFX_CLICK, 0.7f);
+        }
+        px += pill_w + gap;
+    }
+
     /* lista de canciones */
     panel(list, 200);
     {
-        char sb[96];
-        snprintf(sb, sizeof(sb), "Buscar: %s_", app->filter);
-        text_draw(sb, (int)list.x + 14, (int)list.y + 10, 16,
-                  filter_active ? ACCENT2 : TEXT_SUB);
         char cnt[64];
         snprintf(cnt, sizeof(cnt), "%d de %d", n, app->song_count);
         int cw = text_measure(cnt, 15);
@@ -767,7 +834,7 @@ static void draw_browser(App *app)
                           (int)rchip.y + 5, 15, rc);
             }
             if (CheckCollisionPointRec(m, row) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                if (i == app->song_sel) { sfx_play(SFX_CONFIRM, 0.9f); start_analysis(app); }
+                if (i == app->song_sel) { sfx_play(SFX_CONFIRM, 0.9f); app->screen = SCR_SONGINFO; }
                 else app->song_sel = i;
             }
         }
@@ -814,6 +881,7 @@ static void draw_browser(App *app)
 
         int notes = 0; float bpm = 0, dur = 0;
         bool has = chart_stats(app->songs[csi], app->config.difficulty, lanes,
+                               app->config.doubles, app->config.holds,
                                &notes, &bpm, &dur);
         char line[256];
         if (has) {
@@ -856,8 +924,163 @@ static void draw_browser(App *app)
 
     char hint[256];
     snprintf(hint, sizeof(hint),
-             "Escribe para buscar  -  UP/DOWN elegir  -  ENTER jugar  -  LEFT/RIGHT dificultad  -  [O]pciones  -  [R] refrescar  -  ESC atras");
+             "Escribe para buscar  -  UP/DOWN elegir  -  ENTER preparar partida  -  LEFT/RIGHT dificultad  -  [O]pciones  -  [R] refrescar  -  ESC atras");
     center_text(hint, h - 42, 14, TEXT_SUB);
+}
+
+/* ------------------------------ song info / preparar partida ------------ */
+
+static void draw_songinfo(App *app)
+{
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    draw_menu_bg((float)GetTime() * 0.4f);
+
+    if (app->fview_n <= 0) { app->screen = SCR_BROWSER; return; }
+    int csi = app->fview[app->song_sel];
+    const char *song = app->songs[csi];
+    int lanes = key_mode_lanes(app->config.key_mode);
+
+    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE)) {
+        sfx_play(SFX_BACK, 0.8f);
+        app->screen = SCR_BROWSER;
+        return;
+    }
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT))
+        app->config.difficulty = (app->config.difficulty +
+                                 (IsKeyPressed(KEY_RIGHT) ? 1 : DIFF_COUNT - 1)) % DIFF_COUNT;
+    if (IsKeyPressed(KEY_D)) {
+        app->config.doubles = !app->config.doubles;
+        sfx_play(SFX_CLICK, 0.7f);
+    }
+    if (IsKeyPressed(KEY_H)) {
+        app->config.holds = !app->config.holds;
+        sfx_play(SFX_CLICK, 0.7f);
+    }
+    bool play = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+
+    /* panel izquierdo: portada grande + nombre */
+    Rectangle lp = { 40, 96, 380, (float)h - 96 - 60 };
+    panel(lp, 215);
+    {
+        Texture2D *cov = cover_get(app, song);
+        Rectangle cov_box = { lp.x + 40, lp.y + 28, lp.width - 80, lp.width - 80 };
+        DrawRectangleRounded(cov_box, 0.06f, 8, (Color){ 0, 0, 0, 90 });
+        if (cov) {
+            float tw = (float)cov->width, th = (float)cov->height;
+            float sc = tw > 0 && th > 0 ? fminf(cov_box.width / tw, cov_box.height / th) : 1.0f;
+            float dw = tw * sc, dh = th * sc;
+            BeginScissorMode((int)cov_box.x, (int)cov_box.y,
+                             (int)cov_box.width, (int)cov_box.height);
+            DrawTexturePro(*cov, (Rectangle){ 0, 0, tw, th },
+                           (Rectangle){ cov_box.x + (cov_box.width - dw) / 2,
+                                        cov_box.y + (cov_box.height - dh) / 2, dw, dh },
+                           (Vector2){ 0, 0 }, 0.0f, WHITE);
+            EndScissorMode();
+        } else {
+            const char *ph = "MUSICA";
+            int pw = text_measure(ph, 34);
+            text_draw(ph, (int)(cov_box.x + cov_box.width / 2) - pw / 2,
+                      (int)(cov_box.y + cov_box.height / 2) - 17, 34, PANEL_BORDER);
+        }
+        DrawRectangleRoundedLinesEx(cov_box, 0.06f, 8, 1.4f, PANEL_BORDER);
+
+        char nm[400];
+        snprintf(nm, sizeof(nm), "%s", GetFileName(song));
+        float avail = lp.width - 56;
+        while (nm[0] && text_measure(nm, 20) > avail) nm[strlen(nm) - 1] = 0;
+        text_draw(nm, (int)lp.x + 28, (int)(cov_box.y + cov_box.height + 16), 20, TEXT_MAIN);
+    }
+
+    /* panel derecho: datos + opciones de la partida */
+    Rectangle rp = { lp.x + lp.width + 20, lp.y, (float)w - lp.x - lp.width - 100, lp.height };
+    panel(rp, 215);
+    {
+        int rx = (int)rp.x + 28;
+        int ry = (int)rp.y + 22;
+
+        int notes = 0; float bpm = 0, dur = 0;
+        bool has = chart_stats(song, app->config.difficulty, lanes,
+                               app->config.doubles, app->config.holds,
+                               &notes, &bpm, &dur);
+        char line[256];
+        if (has) {
+            int mm = (int)dur / 60, ss = (int)dur % 60;
+            snprintf(line, sizeof(line), "BPM %.0f   -   %d:%02d", bpm, mm, ss);
+            text_draw(line, rx, ry, 19, ACCENT2);
+            ry += 34;
+            snprintf(line, sizeof(line), "%d notas (estimadas)", notes);
+            text_draw(line, rx, ry, 16, TEXT_SUB);
+            ry += 28;
+        } else {
+            text_draw("Sin analisis previo: se analizara al jugar (una vez).", rx, ry, 16,
+                      TEXT_SUB);
+            ry += 34;
+        }
+
+        const BestScore *best = scores_find(song, app->config.difficulty, lanes);
+        int plays = scores_plays_total(song);
+        DrawLine(rx, ry + 6, (int)(rp.x + rp.width - 28), ry + 6, PANEL_BORDER);
+        ry += 22;
+        text_draw("MEJOR MARCA (dificultad seleccionada)", rx, ry, 14, ACCENT2);
+        ry += 28;
+        if (best) {
+            snprintf(line, sizeof(line), "%d", best->score);
+            text_draw(line, rx, ry, 28, GOLD_COL);
+            snprintf(line, sizeof(line), "%.1f%%   -   combo %dx   -   rango %s   -   jugadas %d",
+                     best->accuracy, best->max_combo, RANK_NAME[best->rank], plays);
+            text_draw(line, rx, ry + 36, 14, TEXT_SUB);
+            ry += 72;
+        } else {
+            text_draw(plays > 0 ? "Sin record en esta dificultad" : "Aun sin jugar",
+                      rx, ry + 4, 16, TEXT_SUB);
+            ry += 44;
+        }
+
+        DrawLine(rx, ry + 4, (int)(rp.x + rp.width - 28), ry + 4, PANEL_BORDER);
+        ry += 20;
+
+        /* dificultad */
+        text_draw("DIFICULTAD  (LEFT/RIGHT)", rx, ry, 13, ACCENT2);
+        ry += 26;
+        float pill_w = 110, gap = 8;
+        for (int i = 0; i < DIFF_COUNT; i++) {
+            Rectangle pr = { (float)rx + i * (pill_w + gap), ry - 2, pill_w, 32 };
+            if (ui_chip(pr, difficulty_name((Difficulty)i),
+                        i == (int)app->config.difficulty, 14))
+                app->config.difficulty = (Difficulty)i;
+        }
+        ry += 52;
+
+        /* estilo del chart */
+        text_draw("ESTILO DEL CHART", rx, ry, 13, ACCENT2);
+        ry += 26;
+        Rectangle bd = { (float)rx, ry - 2, 210, 34 };
+        if (ui_chip(bd, app->config.doubles ? "Tabs dobles: SI" : "Tabs dobles: NO",
+                    app->config.doubles, 14) ) {
+            app->config.doubles = !app->config.doubles;
+            sfx_play(SFX_CLICK, 0.7f);
+        }
+        text_draw("[D]", (int)bd.x + bd.width + 10, (int)bd.y + 8, 13, TEXT_SUB);
+        Rectangle bh = { (float)rx + 240, ry - 2, 220, 34 };
+        if (ui_chip(bh, app->config.holds ? "Sostenidas: SI" : "Sostenidas: NO",
+                    app->config.holds, 14)) {
+            app->config.holds = !app->config.holds;
+            sfx_play(SFX_CLICK, 0.7f);
+        }
+        text_draw("[H]", (int)bh.x + bh.width + 10, (int)bh.y + 8, 13, TEXT_SUB);
+        ry += 52;
+
+        /* boton jugar */
+        Rectangle play_btn = { (float)rx, ry, 200, 52 };
+        if (ui_button(play_btn, "JUGAR", 22, true)) play = true;
+        text_draw("[ENTER] empezar  -  ESC volver", (int)play_btn.x + play_btn.width + 16,
+                  (int)play_btn.y + 18, 14, TEXT_SUB);
+    }
+
+    if (play) {
+        sfx_play(SFX_CONFIRM, 0.9f);
+        start_analysis(app);
+    }
 }
 
 /* ------------------------------ options ------------------------------ */
@@ -1113,7 +1336,8 @@ static void analyze_do(App *app)
     if (app->song_data) { song_data_free(app->song_data); app->song_data = NULL; }
 
     int lanes = key_mode_lanes(app->config.key_mode);
-    char *cache = chart_cache_path(app->current_song, app->config.difficulty, lanes);
+    char *cache = chart_cache_path(app->current_song, app->config.difficulty, lanes,
+                                   app->config.doubles, app->config.holds);
     if (cache && FileExists(cache)) {
         app->chart = chart_load(cache);
         diag_step("chart desde cache: %d notas, bpm %.0f",
@@ -1126,7 +1350,8 @@ static void analyze_do(App *app)
         float *mono = song_data_mono_float(app->song_data);
         app->chart = mono ? analysis_generate(mono, app->song_data->sample_rate,
                                               app->song_data->frame_count,
-                                              app->config.difficulty, lanes)
+                                              app->config.difficulty, lanes,
+                                              app->config.doubles, app->config.holds)
                           : NULL;
         free(mono);
         if (app->chart)
@@ -1344,7 +1569,8 @@ void app_frame(App *app)
 {
     static const char *names[] = {
         [SCR_TITLE] = "titulo",   [SCR_BROWSER] = "browser",
-        [SCR_OPTIONS] = "opciones", [SCR_ANALYZE] = "analisis",
+        [SCR_SONGINFO] = "cancion", [SCR_OPTIONS] = "opciones",
+        [SCR_ANALYZE] = "analisis",
         [SCR_RESULTS] = "resultados", [SCR_ERROR] = "error",
         [SCR_GAME] = "juego",     [SCR_QUIT] = "salir",
     };
@@ -1361,9 +1587,10 @@ void app_frame(App *app)
     menu_music_update(app);
 
     switch (app->screen) {
-    case SCR_TITLE:   draw_title(app); break;
-    case SCR_BROWSER: draw_browser(app); break;
-    case SCR_OPTIONS: draw_options(app); break;
+    case SCR_TITLE:    draw_title(app); break;
+    case SCR_BROWSER:  draw_browser(app); break;
+    case SCR_SONGINFO: draw_songinfo(app); break;
+    case SCR_OPTIONS:  draw_options(app); break;
     case SCR_ANALYZE: draw_analyze(app); break;
     case SCR_RESULTS: draw_results(app); break;
     case SCR_ERROR:   draw_error(app); break;

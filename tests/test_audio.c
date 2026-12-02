@@ -57,7 +57,7 @@ int main(void)
         float *mono = song_data_mono_float(s);
         CHECK(mono != NULL, "mono float view");
         if (mono) {
-            Chart *c = analysis_generate(mono, s->sample_rate, s->frame_count, DIFF_NORMAL, 4);
+            Chart *c = analysis_generate(mono, s->sample_rate, s->frame_count, DIFF_NORMAL, 4, false, false);
             CHECK(c != NULL, "chart from decoded wav");
             if (c) {
                 CHECK(c->count >= 10, "notes found (15 onsets at 4 Hz over ~4s)");
@@ -111,7 +111,7 @@ int main(void)
     scores_shutdown();
 
     /* chart cache path */
-    char *cp = chart_cache_path("/tmp/a.mp3", DIFF_NORMAL, 4);
+    char *cp = chart_cache_path("/tmp/a.mp3", DIFF_NORMAL, 4, false, false);
     CHECK(cp && strstr(cp, ".chart"), "cache path generated");
     free(cp);
 

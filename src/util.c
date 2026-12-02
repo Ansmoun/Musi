@@ -103,6 +103,8 @@ void config_load(Config *c)
     c->key_mode = 1;
     c->sfx_volume = 0.8f;
     c->dim = 0.25f;
+    c->doubles = 0;
+    c->holds = 0;
     snprintf(c->music_dir, sizeof(c->music_dir), "music");
 
     char *dir = user_config_dir();
@@ -128,6 +130,8 @@ void config_load(Config *c)
         else if (!strcmp(key, "key_mode"))      c->key_mode = atoi(val);
         else if (!strcmp(key, "sfx_volume"))    c->sfx_volume = (float)atof(val);
         else if (!strcmp(key, "dim"))           c->dim = (float)atof(val);
+        else if (!strcmp(key, "doubles"))       c->doubles = atoi(val);
+        else if (!strcmp(key, "holds"))         c->holds = atoi(val);
         else if (!strcmp(key, "music_dir"))     snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
     }
     fclose(f);
@@ -141,6 +145,8 @@ void config_load(Config *c)
     if (c->sfx_volume > 1.0f) c->sfx_volume = 1.0f;
     if (c->dim < 0.0f) c->dim = 0.0f;
     if (c->dim > 1.0f) c->dim = 1.0f;
+    if (c->doubles != 1) c->doubles = 0;
+    if (c->holds != 1) c->holds = 0;
 }
 
 int key_mode_lanes(int mode)
@@ -179,6 +185,8 @@ void config_save(const Config *c)
     fprintf(f, "key_mode=%d\n", c->key_mode);
     fprintf(f, "sfx_volume=%g\n", c->sfx_volume);
     fprintf(f, "dim=%g\n", c->dim);
+    fprintf(f, "doubles=%d\n", c->doubles);
+    fprintf(f, "holds=%d\n", c->holds);
     fprintf(f, "music_dir=%s\n", c->music_dir);
     fclose(f);
     free(dir);
@@ -304,6 +312,25 @@ int scores_plays_total(const char *path)
     return total;
 }
 
+static int cmp_score_desc(const void *a, const void *b)
+{
+    const BestScore *x = a, *y = b;
+    return y->score - x->score;
+}
+
+int scores_top(BestScore *out, int cap)
+{
+    if (!out || cap <= 0 || g_score_count == 0) return 0;
+    BestScore *tmp = malloc(sizeof(BestScore) * (size_t)g_score_count);
+    if (!tmp) return 0;
+    memcpy(tmp, g_scores, sizeof(BestScore) * (size_t)g_score_count);
+    qsort(tmp, (size_t)g_score_count, sizeof(BestScore), cmp_score_desc);
+    int n = g_score_count < cap ? g_score_count : cap;
+    memcpy(out, tmp, sizeof(BestScore) * (size_t)n);
+    free(tmp);
+    return n;
+}
+
 /* ------------------------------ songs ------------------------------ */
 
 static const char *AUDIO_EXTS[] = {
@@ -362,13 +389,15 @@ char **list_songs(const char *dir, int *out_count)
     return list;
 }
 
-char *chart_cache_path(const char *song_path, Difficulty d, int lanes)
+char *chart_cache_path(const char *song_path, Difficulty d, int lanes,
+                       int doubles, int holds)
 {
     char key[2048];
     struct stat st;
     unsigned long long sz = 0;
     if (stat(song_path, &st) == 0) sz = (unsigned long long)st.st_size;
-    snprintf(key, sizeof(key), "%s|%llu|%d|%d", song_path, sz, (int)d, lanes);
+    snprintf(key, sizeof(key), "%s|%llu|%d|%d|%d%d", song_path, sz, (int)d, lanes,
+             doubles ? 1 : 0, holds ? 1 : 0);
     char *cache = user_cache_dir();
     if (!cache) return NULL;
     char *out = malloc(1024);

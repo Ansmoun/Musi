@@ -10,6 +10,7 @@
 typedef enum {
     SCR_TITLE = 0,
     SCR_BROWSER,
+    SCR_SONGINFO,
     SCR_OPTIONS,
     SCR_ANALYZE,
     SCR_GAME,

@@ -75,7 +75,7 @@ int main(void)
     for (int d = DIFF_EASY; d < DIFF_COUNT; d++) {
         char label[64];
         snprintf(label, sizeof(label), "%s: chart generated", difficulty_name((Difficulty)d));
-        Chart *c = analysis_generate(mono, SR, frames, (Difficulty)d, 4);
+        Chart *c = analysis_generate(mono, SR, frames, (Difficulty)d, 4, false, false);
         CHECK(c != NULL, label);
         if (!c) continue;
 
@@ -94,7 +94,7 @@ int main(void)
 
         /* density ordering: easy <= normal <= hard <= expert */
         if (d > DIFF_EASY) {
-            Chart *prev = analysis_generate(mono, SR, frames, (Difficulty)(d - 1), 4);
+            Chart *prev = analysis_generate(mono, SR, frames, (Difficulty)(d - 1), 4, false, false);
             if (prev) {
                 snprintf(label, sizeof(label), "%s >= %s density", difficulty_name((Difficulty)d),
                          difficulty_name((Difficulty)(d - 1)));
@@ -125,7 +125,7 @@ int main(void)
 
     /* silence should not crash and should give an empty chart */
     float *silence = calloc((size_t)SR * 10, sizeof(float));
-    Chart *c = analysis_generate(silence, SR, SR * 10, DIFF_NORMAL, 4);
+    Chart *c = analysis_generate(silence, SR, SR * 10, DIFF_NORMAL, 4, false, false);
     CHECK(c == NULL || c->count == 0, "silence handled");
     if (c) chart_free(c);
     free(silence);

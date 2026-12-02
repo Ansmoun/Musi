@@ -80,6 +80,7 @@ struct GameState {
 
     Texture2D cover;      /* portada de la cancion como fondo (id 0 si no hay) */
     int8_t   *note_judged;
+    int8_t   *hold_state;   /* 0 nada, 1 sosteniendo, 2 completada, 3 rota */
     int       next_note;
 
     double    start_wall;
@@ -261,6 +262,35 @@ static void try_hit(GameState *g, int lane)
                : best_abs <= GREAT_WIN   ? JUDG_GREAT
                :                           JUDG_GOOD;
     apply_judgment_d(g, best, j, (float)(t - g->chart->notes[best].time));
+    if (g->chart->notes[best].duration > 0.0f)
+        g->hold_state[best] = 1;   /* cabeza golpeada: empieza la sostenida */
+}
+
+/* sostenidas: goteo de puntos mientras se mantiene, bonus al completar la
+ * cola y rotura (sin penalizacion extra) si se suelta antes de tiempo */
+static void update_holds(GameState *g, float dt)
+{
+    double t = g->song_time;
+    for (int i = 0; i < g->chart->count; i++) {
+        const ChartNote *n = &g->chart->notes[i];
+        if (n->duration <= 0.0f || g->hold_state[i] != 1) continue;
+        double tail = n->time + n->duration;
+        bool key_down = g->key_hold[n->lane % g->lanes] > 0.0f;
+        if (t >= tail - 0.05) {
+            if (key_down) {
+                g->hold_state[i] = 2;
+                g->score += (int)(1000000.0 * 0.25 / (double)g->chart->count);
+                spawn_hit_fx(g, n->lane % g->lanes, GOLD_FX);
+                g->lane_flash[n->lane % g->lanes] = 1.0f;
+            } else if (t > tail + 0.10) {
+                g->hold_state[i] = 3;
+            }
+        } else if (!key_down && t > n->time + 0.12) {
+            g->hold_state[i] = 3;
+        } else if (key_down) {
+            g->score += (int)(1000000.0 * 0.20 * dt / (double)g->chart->count);
+        }
+    }
 }
 
 static void check_misses(GameState *g)
@@ -287,6 +317,7 @@ GameState *game_create(Chart *chart, SongData *song, const Config *cfg,
     g->cfg = *cfg;
     g->lanes = key_mode_lanes(cfg->key_mode);
     g->note_judged = calloc((size_t)(chart->count > 0 ? chart->count : 1), 1);
+    g->hold_state = calloc((size_t)(chart->count > 0 ? chart->count : 1), 1);
     g->next_note = 0;
     g->travel_time = 1.35f - 0.09f * cfg->scroll_speed;
     g->last_judg = JUDG_NONE;
@@ -305,6 +336,7 @@ void game_free(GameState *g)
     audio_player_close(&g->player);
     if (g->cover.id > 0) UnloadTexture(g->cover);
     free(g->note_judged);
+    free(g->hold_state);
     free(g);
 }
 
@@ -421,6 +453,7 @@ GameStatus game_update(GameState *g)
         g->key_hold[l] = ((k1 > 0 && IsKeyDown(k1)) || (k2 > 0 && IsKeyDown(k2))) ? 1.0f : 0.0f;
     }
     check_misses(g);
+    update_holds(g, dt);
     update_fx(g, dt);
 
     if (IsKeyPressed(KEY_ONE))   g->cfg.offset_ms -= 5;
@@ -532,14 +565,33 @@ static void draw_notes(const GameState *g)
     for (int i = g->next_note; i < g->chart->count; i++) {
         const ChartNote *n = &g->chart->notes[i];
         if (n->time - g->song_time > g->travel_time + 0.2) break;
-        if (g->note_judged[i]) continue;
+        int st = n->duration > 0.0f ? g->hold_state[i] : 0;
+        if (g->note_judged[i] && st != 1) continue;
         float y = note_y_for_time(g, n->time);
-        if (y < r.y - 30) continue;
+        if (y < r.y - 30 && st != 1) continue;
         int lane = n->lane % g->lanes;
         float x = lane_center_x(lane, g->lanes);
         float half = lw / 2.0f - 9.0f;
-        Rectangle rec = { x - half, y - 12, half * 2, 24 };
         Color c = LANE_COLOR[lane];
+
+        /* cuerpo de la sostenida, por encima de la cabeza (la cola llega despues) */
+        if (n->duration > 0.0f && (st == 0 || st == 1)) {
+            float ytail = note_y_for_time(g, n->time + n->duration);
+            float ybot = st == 1 ? receptor_y() : y - 12.0f;
+            if (ytail < ybot - 4.0f) {
+                Color body = c;
+                body.a = st == 1 ? 150 : 95;
+                Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
+                DrawRectangleRec(body_r, body);
+                Color edge = c;
+                edge.a = st == 1 ? 220 : 130;
+                DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
+                                 edge);
+            }
+        }
+
+        if (g->note_judged[i]) continue;
+        Rectangle rec = { x - half, y - 12, half * 2, 24 };
         DrawRectangleRounded(rec, 0.75f, 8, c);
         Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 6 };
         Color top = c;

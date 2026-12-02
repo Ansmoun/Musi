@@ -363,8 +363,77 @@ static void assign_lanes(Onsets *o, int lanes)
     }
 }
 
+/* notas dobles: un segundo onset simultaneo en un carril vecino para los
+ * golpes fuertes; sostenidas: notas con hueco amplio delante se alargan */
+static int cmp_note_time(const void *a, const void *b)
+{
+    const ChartNote *x = a, *y = b;
+    if (x->time < y->time) return -1;
+    if (x->time > y->time) return 1;
+    return x->lane - y->lane;
+}
+
+static void add_doubles(Chart *c, int lanes)
+{
+    if (c->count < 8) return;
+    float thr = 0.0f;
+    {
+        float *s = malloc(sizeof(float) * (size_t)c->count);
+        for (int i = 0; i < c->count; i++) s[i] = c->notes[i].strength;
+        qsort(s, (size_t)c->count, sizeof(float), cmp_float);
+        thr = s[(int)(c->count * 0.70f)];
+        free(s);
+    }
+    int added = 0;
+    int cap = c->count + c->count / 4 + 8;
+    ChartNote *nn = realloc(c->notes, sizeof(ChartNote) * (size_t)cap);
+    if (!nn) return;
+    c->notes = nn;
+    for (int i = 0; i < c->count && added < c->count / 4; i++) {
+        ChartNote *n = &c->notes[i];
+        if (n->strength < thr) continue;
+        int dir = (i % 2) ? 1 : -1;
+        int lane2 = n->lane + dir;
+        if (lane2 < 0 || lane2 >= lanes) lane2 = n->lane - dir;
+        if (lane2 < 0 || lane2 >= lanes || lane2 == n->lane) continue;
+        bool busy = false;
+        for (int k = 0; k < c->count; k++) {
+            if (k != i && c->notes[k].lane == lane2 &&
+                fabsf(c->notes[k].time - n->time) < 0.10f) { busy = true; break; }
+        }
+        if (busy) continue;
+        ChartNote d = { n->time + 0.001f, lane2, n->strength * 0.9f, 0.0f };
+        c->notes[c->count++] = d;
+        added++;
+    }
+    qsort(c->notes, (size_t)c->count, sizeof(ChartNote), cmp_note_time);
+}
+
+static void add_holds(Chart *c, float beat_len)
+{
+    for (int i = 0; i < c->count; i++) {
+        ChartNote *n = &c->notes[i];
+        float next_any = c->duration;
+        for (int k = i + 1; k < c->count; k++) {
+            if (c->notes[k].time > n->time) { next_any = c->notes[k].time - n->time; break; }
+        }
+        if (next_any < beat_len * 1.6f) continue;   /* necesita aire delante */
+        float dur = beat_len * (n->strength > 0.6f ? 2.0f : 1.0f);
+        if (dur > next_any - 0.2f) dur = next_any - 0.2f;
+        if (dur < beat_len * 0.75f) continue;
+        /* no pisar otra nota del mismo carril dentro de la sostenida */
+        bool conflict = false;
+        for (int k = 0; k < c->count; k++) {
+            if (k != i && c->notes[k].lane == n->lane &&
+                c->notes[k].time > n->time + 0.1f &&
+                c->notes[k].time < n->time + dur + 0.15f) { conflict = true; break; }
+        }
+        if (!conflict) n->duration = dur;
+    }
+}
+
 Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
-                         Difficulty diff, int lanes)
+                         Difficulty diff, int lanes, bool doubles, bool holds)
 {
     if (!mono || frame_count < sample_rate / 2) return NULL;
     if (lanes < 1) lanes = 1;
@@ -407,6 +476,7 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
         c->notes[c->count].time = o->time[i];
         c->notes[c->count].lane = o->lane[i];
         c->notes[c->count].strength = o->strength[i];
+        c->notes[c->count].duration = 0.0f;
         last_time = o->time[i];
         last_lane = o->lane[i];
         c->count++;
@@ -414,6 +484,8 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
     c->bpm = bpm;
     c->duration = (float)frame_count / sample_rate;
     c->sample_rate = sample_rate;
+    if (doubles) add_doubles(c, lanes);
+    if (holds) add_holds(c, beat_len);
     c->pulse = pulse;
     c->pulse_count = pulse_count;
     c->pulse_rate = (float)sample_rate / (HOP * 8);
@@ -445,13 +517,14 @@ bool chart_save(const Chart *c, const char *path)
 {
     FILE *f = fopen(path, "w");
     if (!f) return false;
-    fprintf(f, "musichart 1\nbpm %g\nduration %g\nsamplerate %d\n",
+    fprintf(f, "musichart 2\nbpm %g\nduration %g\nsamplerate %d\n",
             c->bpm, c->duration, c->sample_rate);
     fprintf(f, "pulserate %g\npulse %d\n", c->pulse_rate, c->pulse_count);
     for (int i = 0; i < c->pulse_count; i++) fprintf(f, "%g ", c->pulse[i]);
     fprintf(f, "\nnotes %d\n", c->count);
     for (int i = 0; i < c->count; i++)
-        fprintf(f, "%g %d %g\n", c->notes[i].time, c->notes[i].lane, c->notes[i].strength);
+        fprintf(f, "%g %d %g %g\n", c->notes[i].time, c->notes[i].lane,
+                c->notes[i].strength, c->notes[i].duration);
     fclose(f);
     return true;
 }
@@ -462,7 +535,8 @@ Chart *chart_load(const char *path)
     if (!f) return NULL;
     char magic[32] = { 0 };
     int ver = 0;
-    if (fscanf(f, "%31s %d", magic, &ver) != 2 || strcmp(magic, "musichart") != 0 || ver != 1) {
+    if (fscanf(f, "%31s %d", magic, &ver) != 2 || strcmp(magic, "musichart") != 0 ||
+        (ver != 1 && ver != 2)) {
         fclose(f); return NULL;
     }
     Chart *c = calloc(1, sizeof(Chart));
@@ -480,8 +554,12 @@ Chart *chart_load(const char *path)
         else if (!strcmp(key, "notes")) {
             fscanf(f, "%d", &c->count);
             c->notes = malloc(sizeof(ChartNote) * (c->count > 0 ? c->count : 1));
-            for (int i = 0; i < c->count; i++)
-                fscanf(f, "%f %d %f", &c->notes[i].time, &c->notes[i].lane, &c->notes[i].strength);
+            for (int i = 0; i < c->count; i++) {
+                c->notes[i].duration = 0.0f;
+                if (fscanf(f, "%f %d %f", &c->notes[i].time, &c->notes[i].lane,
+                           &c->notes[i].strength) != 3) break;
+                if (ver >= 2) fscanf(f, "%f", &c->notes[i].duration);
+            }
         }
     }
     fclose(f);
