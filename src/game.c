@@ -78,6 +78,7 @@ struct GameState {
     Config    cfg;
     Player    player;
 
+    Texture2D cover;      /* portada de la cancion como fondo (id 0 si no hay) */
     int8_t   *note_judged;
     int       next_note;
 
@@ -277,7 +278,8 @@ static void check_misses(GameState *g)
 
 /* ------------------------------ lifecycle ------------------------------ */
 
-GameState *game_create(Chart *chart, SongData *song, const Config *cfg)
+GameState *game_create(Chart *chart, SongData *song, const Config *cfg,
+                       const char *cover_path)
 {
     GameState *g = calloc(1, sizeof(GameState));
     g->chart = chart;
@@ -290,6 +292,8 @@ GameState *game_create(Chart *chart, SongData *song, const Config *cfg)
     g->last_judg = JUDG_NONE;
     g->start_wall = GetTime();
     g->song_time = -LEAD_IN;
+    if (cover_path && cover_path[0] && FileExists(cover_path))
+        g->cover = LoadTexture(cover_path);
     audio_player_open(&g->player, song);
     audio_player_set_volume(&g->player, cfg->volume);
     return g;
@@ -299,6 +303,7 @@ void game_free(GameState *g)
 {
     if (!g) return;
     audio_player_close(&g->player);
+    if (g->cover.id > 0) UnloadTexture(g->cover);
     free(g->note_judged);
     free(g);
 }
@@ -434,10 +439,27 @@ GameStatus game_update(GameState *g)
 
 /* ------------------------------ rendering ------------------------------ */
 
+static void draw_cover_bg(const GameState *g, float pulse)
+{
+    if (g->cover.id <= 0) return;
+    int w = GetScreenWidth(), h = GetScreenHeight();
+    float tw = (float)g->cover.width, th = (float)g->cover.height;
+    if (tw < 1 || th < 1) return;
+    float scale = fmaxf(w / tw, h / th) * (1.0f + pulse * 0.035f);
+    float dw = tw * scale, dh = th * scale;
+    Rectangle src = { 0, 0, tw, th };
+    Rectangle dst = { (w - dw) / 2.0f, (h - dh) / 2.0f, dw, dh };
+    DrawTexturePro(g->cover, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
+    unsigned char dim = (unsigned char)((g->cfg.dim * 0.7f + 0.55f) * 255.0f);
+    if (dim > 245) dim = 245;
+    DrawRectangle(0, 0, w, h, (Color){ 14, 13, 22, dim });
+}
+
 static void draw_background(const GameState *g)
 {
     ClearBackground((Color){ 16, 15, 24, 255 });
     float pulse = pulse_at(g, g->song_time);
+    draw_cover_bg(g, pulse);
     float w = (float)GetScreenWidth(), h = (float)GetScreenHeight();
     float rad = 240.0f + pulse * 180.0f;
     Color glow = { 90, 60, 160, (unsigned char)(36 + pulse * 50) };

@@ -25,7 +25,8 @@ typedef enum {
 
 typedef struct GameState GameState;
 
-GameState *game_create(Chart *chart, SongData *song, const Config *cfg);
+GameState *game_create(Chart *chart, SongData *song, const Config *cfg,
+                       const char *cover_path);
 GameStatus game_update(GameState *g);   /* update + draw */
 GameResult game_result(const GameState *g);
 void       game_free(GameState *g);

@@ -4,6 +4,7 @@
 #include "compat.h"
 #include "text.h"
 #include "sfx.h"
+#include "cover.h"
 #include "diag.h"
 
 #include <math.h>
@@ -107,6 +108,41 @@ static void start_analysis(App *app)
     app->screen = SCR_ANALYZE;
 }
 
+/* portada de la cancion indicada, cargada de forma perezosa (una textura viva) */
+static Texture2D *cover_get(App *app, const char *song_path)
+{
+    if (!song_path || !song_path[0]) return NULL;
+    if (app->cover_tex && strcmp(app->cover_song, song_path) == 0)
+        return (Texture2D *)app->cover_tex;
+    if (app->cover_tex) {
+        UnloadTexture(*(Texture2D *)app->cover_tex);
+        free(app->cover_tex);
+        app->cover_tex = NULL;
+        app->cover_song[0] = 0;
+    }
+    char cached[700];
+    if (cover_extract_to_cache(song_path, cached, sizeof(cached)) && FileExists(cached)) {
+        Texture2D t = LoadTexture(cached);
+        if (t.id > 0) {
+            Texture2D *p = malloc(sizeof(Texture2D));
+            *p = t;
+            app->cover_tex = p;
+            snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
+        }
+    }
+    return (Texture2D *)app->cover_tex;
+}
+
+static void cover_unload(App *app)
+{
+    if (app->cover_tex) {
+        UnloadTexture(*(Texture2D *)app->cover_tex);
+        free(app->cover_tex);
+        app->cover_tex = NULL;
+    }
+    app->cover_song[0] = 0;
+}
+
 static void handle_dropped(App *app)
 {
     if (!IsFileDropped()) return;
@@ -207,6 +243,7 @@ void app_set_music_dir(App *app, const char *dir)
 
 void app_shutdown(App *app)
 {
+    cover_unload(app);
     if (app->game) { game_free(app->game); app->game = NULL; }
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
     if (app->song_data) { song_data_free(app->song_data); app->song_data = NULL; }
@@ -592,8 +629,35 @@ static void draw_browser(App *app)
     text_draw("INFORMACION", ix, (int)info.y + 16, 15, ACCENT2);
     if (n > 0) {
         int csi = app->fview[app->song_sel];
+
+        /* portada (arriba a la derecha del panel) */
+        Texture2D *cov = cover_get(app, app->songs[csi]);
+        Rectangle cov_box = { info.x + info.width - 132, info.y + 14, 116, 116 };
+        DrawRectangleRounded(cov_box, 0.08f, 6, (Color){ 0, 0, 0, 90 });
+        if (cov) {
+            float tw = (float)cov->width, th = (float)cov->height;
+            float sc = tw > 0 && th > 0 ? fminf(cov_box.width / tw, cov_box.height / th) : 1.0f;
+            float dw = tw * sc, dh = th * sc;
+            Rectangle src = { 0, 0, tw, th };
+            Rectangle dst = { cov_box.x + (cov_box.width - dw) / 2,
+                              cov_box.y + (cov_box.height - dh) / 2, dw, dh };
+            BeginScissorMode((int)cov_box.x, (int)cov_box.y,
+                             (int)cov_box.width, (int)cov_box.height);
+            DrawTexturePro(*cov, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
+            EndScissorMode();
+            DrawRectangleRoundedLinesEx(cov_box, 0.08f, 6, 1.4f, PANEL_BORDER);
+        } else {
+            const char *ph = "♪";
+            int pw = text_measure(ph, 40);
+            text_draw(ph, (int)(cov_box.x + cov_box.width / 2) - pw / 2,
+                      (int)(cov_box.y + cov_box.height / 2) - 20, 40, PANEL_BORDER);
+        }
+
         char nm[448];
         snprintf(nm, sizeof(nm), "%s", GetFileName(app->songs[csi]));
+        float name_max = cov_box.x - 8.0f - (float)ix;
+        while (nm[0] && text_measure(nm, 17) > name_max)
+            nm[strlen(nm) - 1] = 0;
         text_draw(nm, ix, (int)info.y + 46, 17, TEXT_MAIN);
 
         int notes = 0; float bpm = 0, dur = 0;
@@ -915,7 +979,10 @@ static void analyze_do(App *app)
         if (!app->song_data) { free(cache); app->screen = SCR_ERROR; return; }
     }
     free(cache);
-    app->game = game_create(app->chart, app->song_data, &app->config);
+    char cover_path[700];
+    cover_extract_to_cache(app->current_song, cover_path, sizeof(cover_path));
+    app->game = game_create(app->chart, app->song_data, &app->config,
+                            cover_path[0] ? cover_path : NULL);
     app->screen = SCR_GAME;
 }
 

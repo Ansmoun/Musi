@@ -47,6 +47,9 @@ typedef struct {
     void     *menu_music;   /* Music (raylib), ruta de audio independiente del Player */
     bool      menu_music_paused;
 
+    void     *cover_tex;         /* Texture2D* de la portada de cover_song */
+    char      cover_song[1024];  /* ruta de la cancion cuya portada esta cargada */
+
     float     title_time;
     float     result_time;   /* animacion de la pantalla de resultados */
     int       title_sel;     /* boton del titulo */
