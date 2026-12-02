@@ -384,12 +384,15 @@ static void add_doubles(Chart *c, int lanes)
         thr = s[(int)(c->count * 0.70f)];
         free(s);
     }
+    /* base congelada: c->count crece al anadir y usarlo como limite del bucle
+     * hacia escribir mas alla de cap (heap corruption en modo dobles) */
+    int base = c->count;
     int added = 0;
-    int cap = c->count + c->count / 4 + 8;
+    int cap = base + base / 4 + 8;
     ChartNote *nn = realloc(c->notes, sizeof(ChartNote) * (size_t)cap);
     if (!nn) return;
     c->notes = nn;
-    for (int i = 0; i < c->count && added < c->count / 4; i++) {
+    for (int i = 0; i < base && added < base / 4; i++) {
         ChartNote *n = &c->notes[i];
         if (n->strength < thr) continue;
         int dir = (i % 2) ? 1 : -1;
@@ -555,13 +558,18 @@ Chart *chart_load(const char *path)
             for (int i = 0; i < c->pulse_count; i++) fscanf(f, "%f", &c->pulse[i]);
         }
         else if (!strcmp(key, "notes")) {
-            fscanf(f, "%d", &c->count);
-            c->notes = malloc(sizeof(ChartNote) * (c->count > 0 ? c->count : 1));
+            int n = 0;
+            if (fscanf(f, "%d", &n) != 1 || n <= 0 || n > 1000000) { chart_free(c); fclose(f); return NULL; }
+            c->count = n;
+            c->notes = malloc(sizeof(ChartNote) * (size_t)n);
             for (int i = 0; i < c->count; i++) {
                 c->notes[i].duration = 0.0f;
                 if (fscanf(f, "%f %d %f", &c->notes[i].time, &c->notes[i].lane,
-                           &c->notes[i].strength) != 3) break;
+                           &c->notes[i].strength) != 3) { c->count = i; break; }
                 if (ver >= 2) fscanf(f, "%f", &c->notes[i].duration);
+                if (c->notes[i].lane < 0 || c->notes[i].lane >= MAX_LANES)
+                    c->notes[i].lane = 0;
+                if (c->notes[i].duration < 0.0f) c->notes[i].duration = 0.0f;
             }
         }
     }

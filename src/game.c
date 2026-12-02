@@ -135,8 +135,20 @@ static Rectangle highway_rect(void)
 {
     float w = (float)GetScreenWidth();
     float h = (float)GetScreenHeight();
-    float road_w = w < 700.0f ? w * 0.92f : 560.0f;
-    return (Rectangle){ (w - road_w) / 2.0f, 0.0f, road_w, h };
+    /* estilo osu!mania: carretera estrecha acoplada a la izquierda; la derecha
+     * queda para el panel de efectos */
+    float road_w = w < 700.0f ? w * 0.92f : 400.0f;
+    if (w >= 700.0f && road_w > w * 0.42f) road_w = w * 0.42f;
+    return (Rectangle){ 28.0f, 0.0f, road_w, h };
+}
+
+static Rectangle side_rect(void)
+{
+    Rectangle hw = highway_rect();
+    float w = (float)GetScreenWidth();
+    float h = (float)GetScreenHeight();
+    return (Rectangle){ hw.x + hw.width + 26.0f, 40.0f, w - hw.x - hw.width - 54.0f,
+                        h - 80.0f };
 }
 
 static float lane_width(int lanes) { return highway_rect().width / (float)lanes; }
@@ -653,43 +665,65 @@ static void draw_hud(const GameState *g)
     DrawRectangle(0, 0, w, 6, (Color){ 255, 255, 255, 18 });
     DrawRectangle(0, 0, (int)(w * prog), 6, (Color){ 150, 110, 255, 220 });
 
-    /* score + accuracy */
     char buf[64];
-    snprintf(buf, sizeof(buf), "%07d", g->score);
-    text_draw(buf, w - 20 - text_measure(buf, 30), 22, 30, RAYWHITE);
-    float acc = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 100.0f;
-    snprintf(buf, sizeof(buf), "%.2f%%", acc);
-    text_draw(buf, w - 20 - text_measure(buf, 18), 56, 18, (Color){ 200, 200, 220, 200 });
 
-    /* song title-ish + difficulty + live offset hint */
-    snprintf(buf, sizeof(buf), "%s  |  %s  |  speed %d  |  offset %+d ms",
+    /* info de partida: sobre el inicio de la carretera */
+    Rectangle hw = highway_rect();
+    snprintf(buf, sizeof(buf), "%s  -  %s  -  vel %d  -  offset %+d ms",
              difficulty_name(g->cfg.difficulty), key_mode_keys(g->cfg.key_mode),
              g->cfg.scroll_speed, g->cfg.offset_ms);
-    text_draw(buf, 20, 24, 16, (Color){ 190, 185, 215, 170 });
+    text_draw(buf, (int)hw.x, 18, 15, (Color){ 190, 185, 215, 150 });
 
-    /* judgment */
+    Rectangle side = side_rect();
+    bool panel_ok = side.width >= 190.0f;
+    float cx = panel_ok ? side.x + side.width / 2.0f : (float)w / 2.0f;
+
+    /* panel de efectos a la derecha (estilo osu!mania) */
+    if (panel_ok) {
+        DrawRectangleRec(side, (Color){ 12, 11, 20, 120 });
+        DrawLineEx((Vector2){ side.x, side.y },
+                   (Vector2){ side.x, side.y + side.height }, 2.0f,
+                   (Color){ 150, 110, 255, 60 });
+
+        /* puntuacion + precision */
+        snprintf(buf, sizeof(buf), "%07d", g->score);
+        text_draw(buf, (int)(cx - text_measure(buf, 36) / 2), (int)side.y + 16, 36, RAYWHITE);
+        float acc = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 100.0f;
+        snprintf(buf, sizeof(buf), "%.2f%%", acc);
+        text_draw(buf, (int)(cx - text_measure(buf, 20) / 2), (int)side.y + 62, 20,
+                  (Color){ 200, 200, 220, 210 });
+
+        /* combo: centro del panel, con pop */
+        if (g->combo > 2) {
+            float pop = 1.0f + 0.25f * g->combo_pop;
+            snprintf(buf, sizeof(buf), "%d", g->combo);
+            int fs = (int)(52 * pop);
+            text_draw(buf, (int)(cx - text_measure(buf, fs) / 2),
+                      (int)side.y + (int)side.height / 2 - fs, fs,
+                      (Color){ 255, 255, 255, 215 });
+            const char *cl = "COMBO";
+            text_draw(cl, (int)(cx - text_measure(cl, 16) / 2),
+                      (int)side.y + (int)side.height / 2 + 8, 16,
+                      (Color){ 200, 200, 230, 150 });
+        }
+    } else {
+        /* pantalla estrecha: puntuacion arriba a la derecha como antes */
+        snprintf(buf, sizeof(buf), "%07d", g->score);
+        text_draw(buf, w - 20 - text_measure(buf, 30), 22, 30, RAYWHITE);
+    }
+
+    /* juicio: cerca de los receptores, centrado en la carretera */
     if (g->judge_timer > 0 && g->last_judg != JUDG_NONE) {
         float a = g->judge_timer / 0.8f;
         Color c = JUDG_COLOR[g->last_judg];
         c.a = (unsigned char)(255 * a);
         int fs = 30;
         int tw = text_measure(JUDG_NAME[g->last_judg], fs);
-        text_draw(JUDG_NAME[g->last_judg], w / 2 - tw / 2, (int)receptor_y() - 150, fs, c);
+        text_draw(JUDG_NAME[g->last_judg], (int)(hw.x + hw.width / 2) - tw / 2,
+                  (int)receptor_y() - 150, fs, c);
     }
 
-    /* combo */
-    if (g->combo > 2) {
-        float pop = 1.0f + 0.25f * g->combo_pop;
-        snprintf(buf, sizeof(buf), "%d", g->combo);
-        int fs = (int)(44 * pop);
-        int tw = text_measure(buf, fs);
-        text_draw(buf, w / 2 - tw / 2, h / 2 - fs, fs, (Color){ 255, 255, 255, 210 });
-        snprintf(buf, sizeof(buf), "COMBO");
-        int tw2 = text_measure(buf, 16);
-        text_draw(buf, w / 2 - tw2 / 2, h / 2 + 2, 16, (Color){ 200, 200, 230, 150 });
-    }
-
-    /* countdown */
+    /* countdown centrado en la carretera */
     if (!g->audio_started) {
         double rem = LEAD_IN + g->song_time;
         int n = (int)rem + 1;
@@ -698,7 +732,7 @@ static void draw_hud(const GameState *g)
             snprintf(nb, sizeof(nb), "%d", n);
             int fs = 80;
             int tw = text_measure(nb, fs);
-            text_draw(nb, w / 2 - tw / 2, h / 2 - 60, fs, RAYWHITE);
+            text_draw(nb, (int)(hw.x + hw.width / 2) - tw / 2, h / 2 - 60, fs, RAYWHITE);
         }
     }
 }
@@ -706,10 +740,17 @@ static void draw_hud(const GameState *g)
 static void draw_error_bar(const GameState *g)
 {
     if (g->err_count == 0) return;
-    int w = GetScreenWidth();
-    float cy = (float)GetScreenHeight() - 16.0f;
-    float half = 160.0f;
-    float cx = (float)w / 2.0f;
+    Rectangle side = side_rect();
+    float cy, cx, half;
+    if (side.width >= 190.0f) {
+        cx = side.x + side.width / 2.0f;
+        cy = side.y + side.height - 26.0f;
+        half = side.width / 2.0f - 30.0f;
+    } else {
+        cx = (float)GetScreenWidth() / 2.0f;
+        cy = (float)GetScreenHeight() - 16.0f;
+        half = 160.0f;
+    }
     Color line = { 255, 255, 255, 40 };
     DrawLineEx((Vector2){ cx - half, cy }, (Vector2){ cx + half, cy }, 2.0f, line);
     DrawLineEx((Vector2){ cx, cy - 7 }, (Vector2){ cx, cy + 7 }, 2.0f,

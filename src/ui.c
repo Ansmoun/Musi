@@ -459,6 +459,26 @@ static float ease_toward(float cur, float target, float dt, float speed)
     return cur + (target - cur) * (1.0f - expf(-speed * dt));
 }
 
+/* texto con desplazamiento automatico (marquesina) si excede max_w:
+ * pausa al inicio, va y vuelve; si cabe, se dibuja normal */
+static void text_marquee(const char *s, int x, int y, int fs, Color c, float max_w)
+{
+    float tw = text_measure(s, fs);
+    if (max_w <= 0) return;
+    if (tw <= max_w) { text_draw(s, x, y, fs, c); return; }
+    double t = fmod(GetTime(), 7.0);
+    float range = tw - max_w + 36.0f;
+    float off = 0.0f;
+    if (t > 2.2) {
+        float u = (float)((t - 2.2) / 4.8);
+        float p = u < 0.5f ? u * 2.0f : 2.0f - u * 2.0f;
+        off = range * p;
+    }
+    BeginScissorMode(x, y - 2, (int)max_w, fs + 8);
+    text_draw(s, x - (int)off, y, fs, c);
+    EndScissorMode();
+}
+
 static void panel(Rectangle r, unsigned char alpha)
 {
     const float tilt = 1.3f;   /* perspectiva sutil, todos los paneles igual */
@@ -611,11 +631,7 @@ static void draw_title(App *app)
             char *base = strrchr(nm, '/');
             base = base ? base + 1 : nm;
             float avail = rp.width - 26 * 2 - 44 - 150;
-            char shown[256];
-            snprintf(shown, sizeof(shown), "%.240s", base);
-            while (shown[0] && text_measure(shown, 16) > avail)
-                shown[strlen(shown) - 1] = 0;
-            text_draw(shown, rx + 56, ry + 6, 16, TEXT_MAIN);
+            text_marquee(base, rx + 56, ry + 6, 16, TEXT_MAIN, avail);
 
             char sb[48];
             snprintf(sb, sizeof(sb), "%d", top[i].score);
@@ -707,6 +723,7 @@ static void draw_browser(App *app)
     int prev_diff = (int)app->config.difficulty;
 
     bool filter_active = app->filter[0] != 0;
+    bool was_editing = filter_active;   /* backspace borra; solo navega atras si no hay texto */
     if (IsKeyPressed(KEY_ESCAPE)) {
         sfx_play(SFX_BACK, 0.8f);
         if (filter_active || app->filter_mode != 0) {
@@ -765,7 +782,8 @@ static void draw_browser(App *app)
 
     /* header: volver / titulo / modo de teclas */
     Rectangle back_btn = { 24, 24, 110, 38 };
-    if (ui_button(back_btn, "< Menu", 18, false) || IsKeyPressed(KEY_BACKSPACE)) {
+    if (ui_button(back_btn, "< Menu", 18, false) ||
+        (IsKeyPressed(KEY_BACKSPACE) && !was_editing)) {
         sfx_play(SFX_BACK, 0.8f);
         app->screen = SCR_TITLE;
     }
@@ -861,13 +879,14 @@ static void draw_browser(App *app)
             Color sc = STRIPE[si % 5];
             sc.a = sel ? 255 : 120;
             DrawRectangleRec(stripe, sc);
-            /* nombre */
-            char shortname[448];
-            snprintf(shortname, sizeof(shortname), "%s", GetFileName(app->songs[si]));
-            text_draw(shortname, (int)row.x + 24, (int)row.y + 6, 19,
-                      sel ? TEXT_MAIN : hov ? TEXT_MAIN : TEXT_SUB);
             /* record */
             const BestScore *best = scores_find(app->songs[si], app->config.difficulty, lanes);
+            /* nombre (marquesina si es largo; deja sitio al record a la derecha) */
+            char shortname[448];
+            snprintf(shortname, sizeof(shortname), "%s", GetFileName(app->songs[si]));
+            float name_w = row.width - 24.0f - (best ? 150.0f : 12.0f);
+            text_marquee(shortname, (int)row.x + 24, (int)row.y + 6, 19,
+                         sel || hov ? TEXT_MAIN : TEXT_SUB, name_w);
             if (best) {
                 char sb[64];
                 snprintf(sb, sizeof(sb), "%d", best->score);
@@ -889,16 +908,17 @@ static void draw_browser(App *app)
         if (first + visible < n) center_text("v", (int)(list.y + list.height - 20), 14, TEXT_SUB);
     }
 
-    /* panel de informacion */
+    /* panel de informacion: portada a la izquierda, datos a su derecha,
+     * mejor marca debajo con barra de nivel */
     panel(info, 200);
-    int ix = (int)info.x + 22;
-    text_draw("INFORMACION", ix, (int)info.y + 16, 15, ACCENT2);
     if (n > 0) {
         int csi = app->fview[app->song_sel];
+        const int pad = 22;
+        int ix = (int)info.x + pad;
 
-        /* portada (arriba a la derecha del panel) */
+        /* portada (izquierda, con margen para las esquinas del panel) */
         Texture2D *cov = cover_get(app, app->songs[csi]);
-        Rectangle cov_box = { info.x + info.width - 156, info.y + 14, 140, 140 };
+        Rectangle cov_box = { info.x + pad, info.y + 22, 118, 118 };
         DrawRectangleRounded(cov_box, 0.08f, 6, (Color){ 0, 0, 0, 90 });
         if (cov) {
             float tw = (float)cov->width, th = (float)cov->height;
@@ -919,48 +939,78 @@ static void draw_browser(App *app)
                       (int)(cov_box.y + cov_box.height / 2) - 20, 40, PANEL_BORDER);
         }
 
+        /* columna de datos a la derecha de la portada */
+        int tx = (int)cov_box.x + (int)cov_box.width + 16;
+        float name_max = (float)(info.x + info.width - pad) - (float)tx;
         char nm[448];
         snprintf(nm, sizeof(nm), "%s", GetFileName(app->songs[csi]));
-        float name_max = cov_box.x - 10.0f - (float)ix;
-        while (nm[0] && text_measure(nm, 17) > name_max)
-            nm[strlen(nm) - 1] = 0;
-        text_draw(nm, ix, (int)info.y + 46, 17, TEXT_MAIN);
+        text_marquee(nm, tx, (int)info.y + 24, 17, TEXT_MAIN, name_max);
 
         int notes = 0; float bpm = 0, dur = 0;
         bool has = chart_stats(app->songs[csi], app->config.difficulty, lanes,
                                app->config.doubles, app->config.holds,
                                &notes, &bpm, &dur);
         char line[256];
+        int ly = (int)info.y + 56;
+        float level = 0.0f;
         if (has) {
             int mm = (int)dur / 60, ss = (int)dur % 60;
             float nps = dur > 0 ? (float)notes / dur : 0.0f;
-            float level = clamp01f(nps / 6.0f) * 9.0f + 1.0f;
+            level = clamp01f(nps / 6.0f) * 9.0f + 1.0f;
             snprintf(line, sizeof(line), "BPM %.0f   -   %d:%02d", bpm, mm, ss);
-            text_draw(line, ix, (int)info.y + 84, 16, TEXT_SUB);
-            snprintf(line, sizeof(line), "%d notas   -   nivel %.1f", notes, level);
-            text_draw(line, ix, (int)info.y + 108, 16, TEXT_SUB);
+            text_draw(line, tx, ly, 15, TEXT_SUB);
+            ly += 24;
+            snprintf(line, sizeof(line), "%d notas", notes);
+            text_draw(line, tx, ly, 15, TEXT_SUB);
+            ly += 24;
+            snprintf(line, sizeof(line), "dificultad %s", difficulty_name(app->config.difficulty));
+            text_draw(line, tx, ly, 15, TEXT_SUB);
         } else {
-            text_draw("Sin analisis previo.", ix, (int)info.y + 84, 16, TEXT_SUB);
-            text_draw("Se analizara al jugar (una vez).", ix, (int)info.y + 108, 16, TEXT_SUB);
+            text_draw("Sin analisis previo.", tx, ly, 15, TEXT_SUB);
+            ly += 24;
+            text_draw("Se analizara al jugar.", tx, ly, 15, TEXT_SUB);
         }
 
+        /* barra de nivel bajo la portada */
+        float bar_y = cov_box.y + cov_box.height + 18;
+        float bar_w = info.width - pad * 2;
+        text_draw("NIVEL", ix, (int)bar_y - 16, 12, ACCENT2);
+        Rectangle track = { ix, bar_y, bar_w, 10 };
+        DrawRectangleRounded(track, 0.5f, 4, (Color){ 255, 255, 255, 16 });
+        if (level > 0) {
+            float frac = clamp01f(level / 10.0f);
+            Rectangle fillr = { ix, bar_y, bar_w * frac, 10 };
+            Color lc = level > 6.5f ? (Color){ 255, 110, 130, 255 }
+                     : level > 3.5f ? (Color){ 255, 205, 110, 255 }
+                                    : (Color){ 130, 235, 160, 255 };
+            DrawRectangleRounded(fillr, 0.5f, 4, lc);
+        }
+        if (level > 0) {
+            snprintf(line, sizeof(line), "%.1f / 10", level);
+            text_draw(line, ix, (int)bar_y + 16, 14, TEXT_SUB);
+        }
+
+        /* mejor marca */
         const BestScore *best = scores_find(app->songs[csi], app->config.difficulty, lanes);
         int plays = scores_plays_total(app->songs[csi]);
-        DrawLine(ix, (int)(info.y + 140), (int)(info.x + info.width - 22), (int)(info.y + 140),
-                 PANEL_BORDER);
-        text_draw("MEJOR MARCA", ix, (int)info.y + 156, 15, ACCENT2);
+        int by = (int)bar_y + 44;
+        DrawLine(ix, by, (int)(info.x + info.width - pad), by, PANEL_BORDER);
+        text_draw("MEJOR MARCA", ix, by + 12, 14, ACCENT2);
         if (best) {
             snprintf(line, sizeof(line), "%d", best->score);
-            text_draw(line, ix, (int)info.y + 184, 30, GOLD_COL);
-            snprintf(line, sizeof(line), "%.1f%%   -   combo %dx   -   rango %s",
-                     best->accuracy, best->max_combo, RANK_NAME[best->rank]);
-            text_draw(line, ix, (int)info.y + 222, 15, TEXT_SUB);
+            text_draw(line, ix, by + 34, 28, GOLD_COL);
+            Color rc = RANK_COLOR[best->rank];
+            Rectangle rchip = { (int)(info.x + info.width - pad) - 52, by + 32, 52, 30 };
+            DrawRectangleRounded(rchip, 0.35f, 6, (Color){ 255, 255, 255, 14 });
+            int rw = text_measure(RANK_NAME[best->rank], 17);
+            text_draw(RANK_NAME[best->rank], (int)(rchip.x + 26) - rw / 2,
+                      (int)rchip.y + 6, 17, rc);
+            snprintf(line, sizeof(line), "%.1f%%   -   combo %dx   -   jugadas %d",
+                     best->accuracy, best->max_combo, plays);
+            text_draw(line, ix, by + 72, 14, TEXT_SUB);
         } else {
-            text_draw("Aun sin jugar", ix, (int)info.y + 190, 16, TEXT_SUB);
-        }
-        if (plays > 0) {
-            snprintf(line, sizeof(line), "Jugadas: %d", plays);
-            text_draw(line, ix, (int)info.y + 246, 15, TEXT_SUB);
+            text_draw(plays > 0 ? "Sin record en esta dificultad" : "Aun sin jugar",
+                      ix, by + 38, 15, TEXT_SUB);
         }
     } else {
         text_draw("Selecciona una cancion", (int)info.x + 22, (int)info.y + 60, 16, TEXT_SUB);
@@ -1033,9 +1083,8 @@ static void draw_songinfo(App *app)
 
         char nm[400];
         snprintf(nm, sizeof(nm), "%s", GetFileName(song));
-        float avail = lp.width - 56;
-        while (nm[0] && text_measure(nm, 20) > avail) nm[strlen(nm) - 1] = 0;
-        text_draw(nm, (int)lp.x + 28, (int)(cov_box.y + cov_box.height + 16), 20, TEXT_MAIN);
+        text_marquee(nm, (int)lp.x + 28, (int)(cov_box.y + cov_box.height + 16), 20,
+                     TEXT_MAIN, lp.width - 56);
     }
 
     /* panel derecho: datos + opciones de la partida */
