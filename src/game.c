@@ -4,6 +4,7 @@
 #include "compat.h"
 #include "text.h"
 #include "sfx.h"
+#include "imgload.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -321,7 +322,7 @@ GameState *game_create(Chart *chart, SongData *song, const Config *cfg,
     g->start_wall = GetTime();
     g->song_time = -LEAD_IN;
     if (cover_path && cover_path[0] && FileExists(cover_path))
-        g->cover = LoadTexture(cover_path);
+        g->cover = texture_load_any(cover_path);
     audio_player_open(&g->player, song);
     audio_player_set_volume(&g->player, cfg->volume);
     return g;

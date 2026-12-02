@@ -97,7 +97,11 @@ int main(int argc, char **argv)
     if (fs) {
         if (!strcmp(fs, "titulo"))  app.screen = SCR_TITLE;
         if (!strcmp(fs, "browser")) app.screen = SCR_BROWSER;
-        if (!strcmp(fs, "cancion")) app.screen = SCR_SONGINFO;
+        if (!strcmp(fs, "cancion")) {
+            if (app.song_count > 0)
+                snprintf(app.current_song, sizeof(app.current_song), "%s", app.songs[0]);
+            app.screen = SCR_SONGINFO;
+        }
         if (!strcmp(fs, "opciones")) app.screen = SCR_OPTIONS;
         if (!strcmp(fs, "juego") && app.song_count > 0) {
             snprintf(app.current_song, sizeof(app.current_song), "%s", app.songs[0]);

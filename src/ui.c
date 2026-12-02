@@ -6,6 +6,7 @@
 #include "sfx.h"
 #include "cover.h"
 #include "diag.h"
+#include "imgload.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -181,7 +182,7 @@ static Texture2D *cover_get(App *app, const char *song_path)
                 remove(cand);
                 continue;
             }
-            Texture2D t = LoadTexture(cand);
+            Texture2D t = texture_load_any(cand);
             if (t.id > 0) {
                 Texture2D *p = malloc(sizeof(Texture2D));
                 *p = t;
