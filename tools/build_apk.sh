@@ -35,7 +35,22 @@ GLUE="$ANDROID_NDK/sources/android/native_app_glue"
 cd "$(dirname "$0")/.."
 mkdir -p build/android
 
-echo "== 2/6 objetos de musi =="
+echo "== 2/7 classes.dex (activity de permisos) =="
+JAVA_SRC=android/java/com/ansmoun/musi/MainActivity.java
+mkdir -p build/apk_classes
+if command -v javac >/dev/null 2>&1; then
+    javac -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
+          -d build/apk_classes "$JAVA_SRC" 2>/dev/null || \
+    javac -classpath "$PLATFORM_JAR" -d build/apk_classes "$JAVA_SRC"
+else
+    ECJ_JAR="${ECJ_JAR:-/tmp/ecj.jar}"
+    java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
+         -d build/apk_classes "$JAVA_SRC" -nowarn
+fi
+"$BT/d8" --min-api $API --output build/apk_classes \
+    "$(find build/apk_classes -name '*.class')"
+
+echo "== 3/7 objetos de musi =="
 OBJS=""
 for f in src/*.c; do
     o="build/android/$(basename "${f%.c}").o"
@@ -44,11 +59,11 @@ for f in src/*.c; do
     OBJS="$OBJS $o"
 done
 
-echo "== 3/6 libmusi.so =="
+echo "== 4/7 libmusi.so =="
 $CC -shared -Wl,--wrap=fopen -o build/android/libmusi.so $OBJS \
     "$RAYLIB_SRC/libraylib.a" -landroid -lEGL -lGLESv2 -lOpenSLES -lm -latomic
 
-echo "== 4/6 recursos y APK base =="
+echo "== 5/7 recursos y APK base =="
 rm -rf build/apk_assets build/apk_stage
 mkdir -p build/apk_assets/music build/apk_stage/lib/arm64-v8a
 cp -r assets/. build/apk_assets/
@@ -62,15 +77,16 @@ cp build/android/libmusi.so build/apk_stage/lib/arm64-v8a/
     --version-code 1 --version-name 1.0 \
     -A build/apk_assets
 
-echo "== 5/6 libreria nativa dentro del APK =="
+echo "== 6/7 libreria nativa y dex dentro del APK =="
 cp -r build/apk_stage/lib build/musi-unsigned.apk.zipdir 2>/dev/null || true
 mkdir -p build/apk_zip
 cp build/musi-unsigned.apk build/apk_zip/musi.zip
 mkdir -p build/apk_zip/lib/arm64-v8a
 cp build/android/libmusi.so build/apk_zip/lib/arm64-v8a/
-(cd build/apk_zip && zip -qr ../musi-unsigned.apk lib)
+cp build/apk_classes/classes.dex build/apk_zip/
+(cd build/apk_zip && zip -qr ../musi-unsigned.apk lib classes.dex)
 
-echo "== 6/6 alineado y firma =="
+echo "== 7/7 alineado y firma =="
 KEYSTORE="${MUSI_KEYSTORE:-build/musi-debug.keystore}"
 if [ ! -f "$KEYSTORE" ]; then
     keytool -genkeypair -keystore "$KEYSTORE" -alias musi -keyalg RSA -keysize 2048 \
