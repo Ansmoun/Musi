@@ -117,36 +117,70 @@ static void start_analysis(App *app)
  * siguientes aparece. */
 static atomic_bool g_cover_busy = false;
 
+/* resultado de la ultima extraccion terminada: evita reintentar por frame
+ * canciones sin portada embebida o con portada ilegible */
+static char g_cover_done[1024];          /* cancion de la ultima extraccion */
+static atomic_bool g_cover_done_ok = false;
+
+static void cover_done_set(const char *song, bool ok)
+{
+    snprintf(g_cover_done, sizeof(g_cover_done), "%s", song);
+    atomic_store(&g_cover_done_ok, ok);
+}
+
 typedef struct { char path[1024]; } CoverJob;
 
 static void *cover_worker(void *arg)
 {
     CoverJob *job = arg;
     char out[700];
-    cover_extract_to_cache(job->path, out, sizeof(out));
+    bool ok = cover_extract_to_cache(job->path, out, sizeof(out));
+    cover_done_set(job->path, ok);
     free(job);
     atomic_store(&g_cover_busy, false);
     return NULL;
 }
 
+/* firma JPEG/PNG en los primeros bytes; evita pasar basura a stb_image */
+static bool image_file_valid(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    unsigned char h[4] = { 0 };
+    size_t n = fread(h, 1, 4, f);
+    fclose(f);
+    if (n < 4) return false;
+    if (h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF) return true;
+    if (h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return true;
+    return false;
+}
+
 static Texture2D *cover_get(App *app, const char *song_path)
 {
     if (!song_path || !song_path[0]) return NULL;
-    if (app->cover_tex && strcmp(app->cover_song, song_path) == 0)
+    if ((app->cover_tex || app->cover_failed) && strcmp(app->cover_song, song_path) == 0)
         return (Texture2D *)app->cover_tex;
     if (app->cover_tex) {
         UnloadTexture(*(Texture2D *)app->cover_tex);
         free(app->cover_tex);
         app->cover_tex = NULL;
-        app->cover_song[0] = 0;
     }
+    app->cover_failed = false;
+    app->cover_song[0] = 0;
     char base[700];
+    bool cache_bad = false;   /* existia un caché y no se pudo decodificar */
     if (cover_cache_base(song_path, base, sizeof(base))) {
         static const char *exts[2] = { ".jpg", ".png" };
         for (int e = 0; e < 2; e++) {
             char cand[720];
             snprintf(cand, sizeof(cand), "%s%s", base, exts[e]);
             if (!FileExists(cand)) continue;
+            cache_bad = true;
+            if (!image_file_valid(cand)) {
+                /* caché corrupta de una extracción anterior: fuera, se regenera */
+                remove(cand);
+                continue;
+            }
             Texture2D t = LoadTexture(cand);
             if (t.id > 0) {
                 Texture2D *p = malloc(sizeof(Texture2D));
@@ -155,6 +189,21 @@ static Texture2D *cover_get(App *app, const char *song_path)
                 snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
                 return (Texture2D *)app->cover_tex;
             }
+            /* el archivo pasa el sniff pero stb no lo decodifica: fuera y sin reintentos */
+            remove(cand);
+        }
+        if (cache_bad) {
+            /* habia caché y no se pudo usar: marcado como fallido hasta cambiar de cancion */
+            app->cover_failed = true;
+            snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
+            return NULL;
+        }
+        /* el hilo de fondo ya proceso esta cancion y no encontro portada */
+        if (g_cover_done[0] && strcmp(g_cover_done, song_path) == 0 &&
+            !atomic_load(&g_cover_done_ok)) {
+            app->cover_failed = true;
+            snprintf(app->cover_song, sizeof(app->cover_song), "%s", song_path);
+            return NULL;
         }
         if (!atomic_load(&g_cover_busy)) {
             CoverJob *job = malloc(sizeof(CoverJob));
@@ -182,6 +231,7 @@ static void cover_unload(App *app)
         app->cover_tex = NULL;
     }
     app->cover_song[0] = 0;
+    app->cover_failed = false;
 }
 
 static void handle_dropped(App *app)
@@ -699,9 +749,6 @@ static void draw_browser(App *app)
         if (app->song_sel < 0) app->song_sel = 0;
         if (app->song_sel >= n) app->song_sel = n - 1;
     }
-    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT))
-        app->config.difficulty = (app->config.difficulty +
-                                 (IsKeyPressed(KEY_RIGHT) ? 1 : DIFF_COUNT - 1)) % DIFF_COUNT;
     if (IsFileDropped()) handle_dropped(app);
 
     /* header: volver / titulo / modo de teclas */
@@ -742,19 +789,7 @@ static void draw_browser(App *app)
         }
     }
 
-    /* pills de dificultad, alineadas a la derecha */
-    float pill_w = 118;
-    float gap = 8;
-    float total = pill_w * DIFF_COUNT + gap * (DIFF_COUNT - 1);
-    float px = (float)w - 40 - total;
-    for (int i = 0; i < DIFF_COUNT; i++) {
-        Rectangle pr = { px, 78, pill_w, 34 };
-        if (ui_chip(pr, difficulty_name((Difficulty)i), i == (int)app->config.difficulty, 16)) {
-            app->config.difficulty = (Difficulty)i;
-            sfx_play(SFX_CLICK, 0.7f);
-        }
-        px += pill_w + gap;
-    }
+    /* la dificultad se elige en el panel de la cancion (ENTER), no aqui */
 
     /* lista de canciones */
     panel(list, 200);

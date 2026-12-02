@@ -27,9 +27,10 @@ static uint32_t id3_synchsafe(const uint8_t *p)
 
 /* ------------------------------ MP4/M4A ------------------------------ */
 
-static const uint8_t *mp4_find(const uint8_t *b, size_t len, const char *path);
-
-static const uint8_t *mp4_child(const uint8_t *b, size_t len, const char *type, int skip)
+/* busca el primer atomo de tipo type en [b, len); devuelve el payload (tras
+ * la cabecera) y, si out_size no es NULL, el tamaño del atomo completo */
+static const uint8_t *mp4_child(const uint8_t *b, size_t len, const char *type,
+                                int skip, size_t *out_size)
 {
     size_t off = (size_t)skip;
     while (off + 8 <= len) {
@@ -43,8 +44,10 @@ static const uint8_t *mp4_child(const uint8_t *b, size_t len, const char *type, 
             size = len - off;
         }
         if (size < hdr || off + size > len) return NULL;
-        if (memcmp(b + off + 4, type, 4) == 0)
+        if (memcmp(b + off + 4, type, 4) == 0) {
+            if (out_size) *out_size = (size_t)size;
             return b + off + hdr;
+        }
         off += (size_t)size;
     }
     return NULL;
@@ -54,7 +57,7 @@ static const uint8_t *mp4_find(const uint8_t *b, size_t len, const char *path)
 {
     /* path: "moov.udta.meta.ilst" etc.; meta lleva 4 bytes de version/flags */
     const char *dot = strchr(path, '.');
-    const uint8_t *child = mp4_child(b, len, path, 0);
+    const uint8_t *child = mp4_child(b, len, path, 0, NULL);
     if (!child) return NULL;
     size_t clen = len; /* conservador: buscamos dentro de todo el resto */
     if (dot) {
@@ -75,11 +78,12 @@ static const uint8_t *m4a_cover(const uint8_t *b, size_t len, size_t *out_len)
         uint32_t size = rd32(ilst + off);
         if (size < 8 || off + size > ilst_len) break;
         if (memcmp(ilst + off + 4, "covr", 4) == 0) {
-            const uint8_t *data = mp4_child(ilst + off + 8, size - 8, "data", 0);
-            if (data && size >= 16) {
+            size_t dsize = 0;
+            const uint8_t *data = mp4_child(ilst + off + 8, size - 8, "data", 0, &dsize);
+            if (data && dsize >= 16) {
                 /* data: 4B version/flags + 4B locale + payload */
-                uint32_t plen = size - 8 - 8;
-                if (plen > 16) {
+                size_t plen = dsize - 16;
+                if (plen > 16 && data + 8 + plen <= b + len) {
                     *out_len = plen;
                     return data + 8;
                 }
@@ -104,14 +108,16 @@ static const uint8_t *id3_cover(const uint8_t *b, size_t len, size_t *out_len)
     if (ver == 2) {
         while (p + 6 <= end) {
             uint32_t fsz = rd24(p + 3);
-            if (fsz == 0) break;
+            if (fsz == 0 || p + 6 + fsz > end) break;
             if (memcmp(p, "PIC", 3) == 0) {
-                if (p + 6 + 3 + 1 + 1 + 1 > end) break;
-                const uint8_t *d = p + 6 + 3 + 1 + 1; /* formato(3) + tipo(1) */
+                const uint8_t *fe = p + 6 + fsz;      /* fin del frame */
+                if (p + 6 + 3 + 1 + 1 > fe) break;
+                const uint8_t *d = p + 6 + 3 + 1;     /* encoding(1)+formato(3) despues; aqui empieza tipo */
+                d += 1;                               /* tipo(1) */
                 const uint8_t *desc = d;
-                while (desc < end && *desc) desc++; /* descripcion latin1 */
-                if (desc + 1 < end) {
-                    *out_len = (size_t)(end - (desc + 1));
+                while (desc < fe && *desc) desc++;    /* descripcion latin1 */
+                if (desc + 1 < fe) {
+                    *out_len = (size_t)(fe - (desc + 1));
                     return desc + 1;
                 }
             }
@@ -241,9 +247,11 @@ bool cover_extract_to_cache(const char *song_path, char *out_path, size_t out_ca
     else                                       img = m4a_cover(buf, (size_t)fsize, &clen);
     if (!img) { free(buf); return false; }
 
-    const char *ext = ".img";
-    if (clen > 4 && img[0] == 0xFF && img[1] == 0xD8) ext = ".jpg";
+    /* solo aceptamos JPEG o PNG con firma valida; si no, no cacheamos nada */
+    const char *ext = NULL;
+    if (clen > 4 && img[0] == 0xFF && img[1] == 0xD8 && img[2] == 0xFF) ext = ".jpg";
     else if (clen > 8 && img[0] == 0x89 && img[1] == 'P' && img[2] == 'N' && img[3] == 'G') ext = ".png";
+    if (!ext) { free(buf); return false; }
 
     snprintf(out_path, out_cap, "%s%s", base, ext);
     /* si ya existe (de una extraccion previa), no reescribimos */

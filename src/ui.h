@@ -50,6 +50,7 @@ typedef struct {
 
     void     *cover_tex;         /* Texture2D* de la portada de cover_song */
     char      cover_song[1024];  /* ruta de la cancion cuya portada esta cargada */
+    bool      cover_failed;      /* la portada de cover_song no se pudo cargar (no reintentar cada frame) */
 
     float     title_time;
     float     result_time;   /* animacion de la pantalla de resultados */
