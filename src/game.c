@@ -440,7 +440,7 @@ GameStatus game_update(GameState *g)
         double target = audio_player_time(&g->player) + g->cfg.offset_ms / 1000.0;
         /* reloj interpolado: avanza con el frame (acotado: un frame lento
          * de SO/disc no debe mover las notas) y corrige deriva suave hacia
-         * el cursor del stream, que llega en bloques de ~46 ms */
+         * la posicion de REPRODUCCION del dispositivo, que es continua */
         double step = dt > 0.05 ? 0.05 : dt;
         g->song_time += step;
         double diff = target - g->song_time;

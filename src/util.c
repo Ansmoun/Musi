@@ -322,6 +322,9 @@ static int cmp_score_desc(const void *a, const void *b)
     return y->score - x->score;
 }
 
+/* mejores marcas GLOBALES, una sola entrada por cancion: jugar con otra
+ * dificultad o modo de teclas no multiplica la canción en el panel; se muestra
+ * la mejor marca de cualquiera de sus variantes */
 int scores_top(BestScore *out, int cap)
 {
     if (!out || cap <= 0 || g_score_count == 0) return 0;
@@ -329,8 +332,21 @@ int scores_top(BestScore *out, int cap)
     if (!tmp) return 0;
     memcpy(tmp, g_scores, sizeof(BestScore) * (size_t)g_score_count);
     qsort(tmp, (size_t)g_score_count, sizeof(BestScore), cmp_score_desc);
-    int n = g_score_count < cap ? g_score_count : cap;
-    memcpy(out, tmp, sizeof(BestScore) * (size_t)n);
+    int n = 0;
+    for (int i = 0; i < g_score_count && n < cap; i++) {
+        const char *bar = strchr(tmp[i].key, '|');
+        size_t plen = bar ? (size_t)(bar - tmp[i].key) : strlen(tmp[i].key);
+        bool dup = false;
+        for (int j = 0; j < n; j++) {
+            const char *bar2 = strchr(out[j].key, '|');
+            size_t plen2 = bar2 ? (size_t)(bar2 - out[j].key) : strlen(out[j].key);
+            if (plen == plen2 && !strncmp(out[j].key, tmp[i].key, plen)) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) out[n++] = tmp[i];
+    }
     free(tmp);
     return n;
 }

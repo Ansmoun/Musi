@@ -290,30 +290,45 @@ void audio_player_play(Player *p, double start_seconds)
     p->cursor = start_frame;
     p->submitted = 0;
     p->base_time = start_seconds;
+    p->play_pos = start_seconds;
+    p->flip_wall = GetTime();
     p->playing = true;
     p->finished = false;
     PlayAudioStream(*st);
 }
 
-void audio_player_pause(Player *p) { if (p->playing) { PauseAudioStream(*(AudioStream *)p->stream); p->playing = false; } }
-void audio_player_resume(Player *p) { if (!p->playing && !p->finished) { ResumeAudioStream(*(AudioStream *)p->stream); p->playing = true; } }
+void audio_player_pause(Player *p)
+{
+    if (!p->playing) return;
+    /* congelar la interpolacion en la posicion actual para que el reloj
+     * no avance mientras el dispositivo esta en pausa */
+    double now = GetTime();
+    double el = now - p->flip_wall;
+    double cap = (double)STREAM_BUFFER_FRAMES / p->song->sample_rate;
+    if (el > cap) el = cap;
+    if (el < 0) el = 0;
+    p->play_pos += el;
+    p->flip_wall = now;
+    PauseAudioStream(*(AudioStream *)p->stream);
+    p->playing = false;
+}
+
+void audio_player_resume(Player *p)
+{
+    if (!p->playing && !p->finished) {
+        p->flip_wall = GetTime();
+        ResumeAudioStream(*(AudioStream *)p->stream);
+        p->playing = true;
+    }
+}
 void audio_player_stop(Player *p) { StopAudioStream(*(AudioStream *)p->stream); p->playing = false; }
 
 void audio_player_update(Player *p)
 {
     if (!p->playing || p->finished) return;
     AudioStream *st = p->stream;
-    static int stale_reports = 0;
-    if (!IsAudioStreamProcessed(*st)) {
-        /* diagnostico: si el backend no consume el buffer, no hay sonido */
-        if (stale_reports < 6 && ++stale_reports % 3 == 1)
-            diag_step("playback: stream sin consumirse (cursor=%.1fs) ¿backend de audio vivo?",
-                      (double)p->cursor / p->song->sample_rate);
-    } else if (stale_reports) {
-        stale_reports = 0;
-        diag_step("playback: stream consumido de nuevo en cursor=%.1fs",
-                  (double)p->cursor / p->song->sample_rate);
-    }
+    static int no_feed = 0;
+    int fed = 0;
     while (IsAudioStreamProcessed(*st)) {
         long remaining = p->song->frame_count - p->cursor;
         if (remaining <= 0) {
@@ -325,13 +340,38 @@ void audio_player_update(Player *p)
         UpdateAudioStream(*st, p->song->samples + p->cursor * 2, (int)chunk);
         p->cursor += chunk;
         p->submitted += chunk;
+        fed++;
         if (chunk < FEED_FRAMES) break;
+    }
+    if (fed > 0) {
+        /* referencia EXACTA de reproduccion: raylib marca un sub-buffer como
+         * procesado justo cuando el dispositivo termino de consumirlo y (tras
+         * rellenar) retoma desde el principio del sub-buffer mas viejo; en ese
+         * instante hay exactamente 2 sub-buffers completos en cola. */
+        p->play_pos = p->base_time
+                    + (double)(p->submitted - 2 * (long)STREAM_BUFFER_FRAMES)
+                      / p->song->sample_rate;
+        if (p->play_pos < p->base_time) p->play_pos = p->base_time;
+        p->flip_wall = GetTime();
+        no_feed = 0;
+    } else if (!p->finished && ++no_feed == 60) {
+        diag_step("playback: el dispositivo lleva 1s sin consumir el stream ¿backend vivo?");
     }
 }
 
+/* posicion de REPRODUCCION: referencia de flip + interpolacion en tiempo real,
+ * acotada a un bloque (si el dispositivo se detiene, el reloj se detiene con
+ * el). El esquema anterior usaba el cursor de escritura: escalon de +186 ms
+ * cada 186 ms que obligaba al reloj del juego a correderas visibles y sacaba
+ * el timing de golpe hasta 90 ms. */
 double audio_player_time(const Player *p)
 {
-    double t = p->base_time + (double)(p->submitted - STREAM_BUFFER_FRAMES) / p->song->sample_rate;
+    double sub_time = (double)STREAM_BUFFER_FRAMES / p->song->sample_rate;
+    double t = p->play_pos + (GetTime() - p->flip_wall);
+    if (t > p->play_pos + sub_time) t = p->play_pos + sub_time;
+    if (t < p->play_pos) t = p->play_pos;
+    double end = (double)p->song->frame_count / p->song->sample_rate;
+    if (t > end) t = end;
     return t;
 }
 

@@ -2,17 +2,41 @@
 #include <raylib.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+/* reloj virtual controlable por el test */
+static double g_now = 0.0;
+double GetTime(void) { return g_now; }
+void stub_set_now(double t) { g_now = t; }
+
+/* simulacion fiel del doble sub-buffer de raudio.c: el dispositivo consume
+ * sub-buffers en orden alternado; UpdateAudioStream rellena los procesados */
+static int g_sub_state[2] = { 1, 1 };   /* 1 = procesado (libre) */
+static int g_device_sub = 0;            /* sub-buffer que esta reproduciendo */
+void stub_device_reset(void) { g_sub_state[0] = g_sub_state[1] = 1; g_device_sub = 0; }
+void stub_device_consume(int subs) {
+    for (int k = 0; k < subs; k++) {
+        g_sub_state[g_device_sub] = 1;
+        g_device_sub = (g_device_sub + 1) % 2;
+    }
+}
+
 void SetAudioStreamBufferSizeDefault(int size) { (void)size; }
 AudioStream LoadAudioStream(unsigned int sr, unsigned int ss, unsigned int ch) {
-    AudioStream s = { 0 }; (void)sr; (void)ss; (void)ch; return s;
+    AudioStream s = { 0 }; (void)sr; (void)ss; (void)ch; stub_device_reset(); return s;
 }
 void SetAudioStreamVolume(AudioStream s, float v) { (void)s; (void)v; }
-void StopAudioStream(AudioStream s) { (void)s; }
+void StopAudioStream(AudioStream s) { (void)s; stub_device_reset(); }
 void PlayAudioStream(AudioStream s) { (void)s; }
 void PauseAudioStream(AudioStream s) { (void)s; }
 void ResumeAudioStream(AudioStream s) { (void)s; }
-void UpdateAudioStream(AudioStream s, const void *d, int fc) { (void)s; (void)d; (void)fc; }
-bool IsAudioStreamProcessed(AudioStream s) { (void)s; return false; }
+void UpdateAudioStream(AudioStream s, const void *d, int fc) {
+    (void)d; (void)fc;
+    if (g_sub_state[0] && g_sub_state[1]) { g_sub_state[0] = 0; g_device_sub = 0; return; }
+    if (g_sub_state[0]) g_sub_state[0] = 0;
+    else if (g_sub_state[1]) g_sub_state[1] = 0;
+}
+bool IsAudioStreamProcessed(AudioStream s) { (void)s; return g_sub_state[0] || g_sub_state[1]; }
 bool IsAudioStreamValid(AudioStream s) { (void)s; return true; }
 void UnloadAudioStream(AudioStream s) { (void)s; }
 const char *GetFileName(const char *path) {

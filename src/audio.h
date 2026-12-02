@@ -24,6 +24,8 @@ typedef struct {
     long      cursor;      /* next frame to submit */
     long      submitted;   /* frames handed to the mixer */
     double    base_time;   /* song position when playback (re)started */
+    double    play_pos;    /* posicion de REPRODUCCION en el ultimo flip del dispositivo */
+    double    flip_wall;   /* instante (GetTime) de esa referencia */
     float     volume;
     bool      playing;
     bool      finished;

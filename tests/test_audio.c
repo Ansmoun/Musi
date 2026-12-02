@@ -10,6 +10,11 @@
 
 
 static void put32(FILE *f, unsigned v) { fwrite(&v, 1, 4, f); }
+
+/* helpers del stub de raylib (tests/raylib_stubs.c) */
+void stub_set_now(double t);
+void stub_device_reset(void);
+void stub_device_consume(int subs);
 static void put16(FILE *f, unsigned v) { fwrite(&v, 1, 2, f); }
 
 static void write_test_wav(const char *path, int seconds)
@@ -76,6 +81,36 @@ int main(void)
     CHECK(s == NULL, "missing file -> NULL");
     CHECK(err[0] != 0, "error message set");
 
+    /* reloj de reproduccion: referencia por flip del dispositivo + interpolacion
+     * suave (regresion del escalon de +186 ms que sacaba el timing del juego) */
+    {
+        SongData sd = { 0 };
+        sd.frame_count = 44100 * 4;
+        sd.sample_rate = 44100;
+        sd.samples = calloc((size_t)sd.frame_count * 2, sizeof(int16_t));
+        Player pl;
+        stub_set_now(0.0);
+        audio_player_open(&pl, &sd);
+        audio_player_play(&pl, 0.0);
+        audio_player_update(&pl);
+        CHECK(fabs(audio_player_time(&pl) - 0.0) < 0.19, "reloj arranca en 0");
+        stub_set_now(0.09);
+        CHECK(fabs(audio_player_time(&pl) - 0.09) < 0.01, "reloj continuo entre flips");
+        stub_set_now(0.20);
+        stub_device_consume(1);
+        audio_player_update(&pl);
+        CHECK(fabs(audio_player_time(&pl) - 8192.0 / 44100.0) < 0.01,
+              "flip ancla la posicion real del dispositivo");
+        stub_set_now(0.30);
+        CHECK(fabs(audio_player_time(&pl) - (8192.0 / 44100.0 + 0.10)) < 0.01,
+              "interpola en tiempo real tras el flip");
+        stub_set_now(1.50);
+        CHECK(audio_player_time(&pl) <= 2.0 * 8192.0 / 44100.0 + 1e-9,
+              "reloj acotado si el dispositivo deja de consumir");
+        audio_player_close(&pl);
+        free(sd.samples);
+    }
+
     /* util: is_audio_file */
     CHECK(is_audio_file("song.M4A"), "m4a accepted (case-insensitive)");
     CHECK(is_audio_file("x.flac") && is_audio_file("x.mp3"), "flac/mp3 accepted");
@@ -104,6 +139,19 @@ int main(void)
     CHECK(scores_find("/tmp/a.mp3", DIFF_HARD, 4) != NULL, "per-difficulty scores");
     CHECK(scores_find("/tmp/a.mp3", DIFF_NORMAL, 5) == NULL, "per-lane-mode scores");
     CHECK(scores_find("/tmp/nonexistent", DIFF_EASY, 4) == NULL, "unknown -> NULL");
+    BestScore top[16];
+    int ntop = scores_top(top, 16);
+    int a_rows = 0, a_idx = -1;
+    for (int i = 0; i < ntop; i++)
+        if (!strncmp(top[i].key, "/tmp/a.mp3|", 11)) { a_rows++; a_idx = i; }
+    CHECK(a_rows == 1, "scores_top agrega variantes en una fila por cancion");
+    CHECK(a_idx >= 0 && top[a_idx].score == 123456, "scores_top conserva la mejor marca");
+    scores_record("/tmp/b.flac", DIFF_EASY, 3, 200, 50.0f, 10, 5);
+    ntop = scores_top(top, 16);
+    int b_rows = 0;
+    for (int i = 0; i < ntop; i++)
+        if (!strncmp(top[i].key, "/tmp/b.flac|", 11)) b_rows++;
+    CHECK(b_rows == 1, "scores_top no duplica otras canciones");
     scores_shutdown();
     scores_init();
     b = scores_find("/tmp/a.mp3", DIFF_NORMAL, 4);
