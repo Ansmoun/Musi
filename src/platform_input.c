@@ -24,8 +24,9 @@ void platform_keyboard_show(void)
 {
     struct android_app *app = android_app();
     if (app)
+        /* FORCED: IMPLICIT suele ser ignorado por los IME en Android 12+ */
         ANativeActivity_showSoftInput(app->activity,
-                                      ANATIVEACTIVITY_SHOW_SOFT_INPUT_IMPLICIT);
+                                      ANATIVEACTIVITY_SHOW_SOFT_INPUT_FORCED);
 }
 
 void platform_keyboard_hide(void)

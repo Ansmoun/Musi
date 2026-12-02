@@ -1837,15 +1837,56 @@ static void draw_results(App *app)
 
 static void draw_error(App *app)
 {
-    int h = ui_h();
+    int w = ui_w(), h = ui_h();
     ClearBackground((Color){ 26, 14, 19, 255 });
-    Rectangle card = { (float)ui_w() / 2 - 300, (float)h / 2 - 130, 600, 260 };
+    float cw = w < 640 ? (float)w - 32 : 600;
+    Rectangle card = { ((float)w - cw) / 2, (float)h / 2 - 130, cw, 260 };
     panel(card, 250);
     center_text("Algo salio mal", h / 2 - 92, 26, (Color){ 255, 120, 130, 255 });
-    center_text(GetFileName(app->current_song), h / 2 - 50, 17, TEXT_SUB);
-    center_text(app->analyze_err, h / 2 - 16, 16, TEXT_MAIN);
-    center_text("[ENTER/ESC] volver", h / 2 + 48, 16, TEXT_SUB);
-    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || ui_back_pressed()) {
+    {
+        char nm[448];
+        snprintf(nm, sizeof(nm), "%s", GetFileName(app->current_song));
+        text_marquee(nm, (int)(card.x + 24), h / 2 - 50, 17, TEXT_SUB, cw - 48);
+    }
+    {
+        /* mensaje con ajuste de linea simple por palabras (2 lineas max) */
+        char msg[512];
+        snprintf(msg, sizeof(msg), "%s", app->analyze_err);
+        int fs = 16;
+        int maxw = (int)cw - 48;
+        char line1[512] = { 0 }, line2[512] = { 0 };
+        char *p = msg, *cut = NULL;
+        while (*p) {
+            char keep = *p;
+            *p = 0;
+            bool fits = text_measure(msg, fs) <= maxw;
+            *p = keep;
+            if (!fits) { cut = p; break; }
+            p++;
+        }
+        if (cut) {
+            /* retroceder al ultimo espacio antes del corte */
+            char *sp = cut;
+            while (sp > msg && *sp != ' ') sp--;
+            if (sp > msg) {
+                snprintf(line1, sizeof(line1), "%.*s", (int)(sp - msg), msg);
+                snprintf(line2, sizeof(line2), "%.*s", (int)sizeof(line2) - 1, sp + 1);
+            } else {
+                snprintf(line1, sizeof(line1), "%.*s...", (int)(cut - msg), msg);
+            }
+        } else {
+            snprintf(line1, sizeof(line1), "%s", msg);
+        }
+        int tw = text_measure(line1, fs);
+        text_draw(line1, w / 2 - tw / 2, h / 2 - 16, fs, TEXT_MAIN);
+        if (line2[0]) {
+            tw = text_measure(line2, fs);
+            text_draw(line2, w / 2 - tw / 2, h / 2 + 10, fs, TEXT_MAIN);
+        }
+    }
+    center_text("Toca para volver", h / 2 + 60, 16, TEXT_SUB);
+    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || ui_back_pressed() ||
+        IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         sfx_play(SFX_BACK, 0.8f);
         load_music_dir(app);
         app->screen = SCR_BROWSER;

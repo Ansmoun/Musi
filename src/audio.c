@@ -334,6 +334,170 @@ static char *shell_quote(const char *s)
 }
 #endif
 
+#if defined(PLATFORM_ANDROID)
+/* Decodificador AAC/M4A con las APIs nativas del sistema (AMediaExtractor +
+ * AMediaCodec del NDK): no hace falta ffmpeg. Produce s16 a la tasa nativa y
+ * convert_s16 lo pasa a 44100 Hz estereo como el resto de decoders. */
+#include <media/NdkMediaExtractor.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaFormat.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
+                                       char *err, int err_size)
+{
+    *out_frames = 0;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        snprintf(err, err_size, "No se pudo abrir el archivo");
+        return NULL;
+    }
+    off_t fsize = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
+
+    AMediaExtractor *ex = AMediaExtractor_new();
+    if (!ex || AMediaExtractor_setDataSourceFd(ex, fd, 0, fsize) != AMEDIA_OK) {
+        snprintf(err, err_size, "No se pudo leer el contenedor (M4A/MP4)");
+        if (ex) AMediaExtractor_delete(ex);
+        close(fd);
+        return NULL;
+    }
+
+    int track = -1;
+    const char *mime = NULL;
+    AMediaFormat *fmt = NULL;
+    int ntr = AMediaExtractor_getTrackCount(ex);
+    for (int i = 0; i < ntr; i++) {
+        AMediaFormat *f = AMediaExtractor_getTrackFormat(ex, i);
+        const char *m = NULL;
+        if (f && AMediaFormat_getString(f, AMEDIAFORMAT_KEY_MIME, &m) &&
+            m && strncmp(m, "audio/", 6) == 0) {
+            track = i;
+            mime = m;
+            fmt = f;
+            break;
+        }
+        if (f) AMediaFormat_delete(f);
+    }
+    if (track < 0 || !mime) {
+        snprintf(err, err_size, "El archivo no tiene pista de audio");
+        if (fmt) AMediaFormat_delete(fmt);
+        AMediaExtractor_delete(ex);
+        close(fd);
+        return NULL;
+    }
+
+    AMediaCodec *codec = AMediaCodec_createDecoderByType(mime);
+    if (!codec || AMediaCodec_configure(codec, fmt, NULL, NULL, 0) != AMEDIA_OK ||
+        AMediaCodec_start(codec) != AMEDIA_OK) {
+        snprintf(err, err_size, "El sistema no pudo crear el decodificador %s", mime);
+        if (codec) AMediaCodec_delete(codec);
+        AMediaFormat_delete(fmt);
+        AMediaExtractor_delete(ex);
+        close(fd);
+        return NULL;
+    }
+    AMediaFormat_delete(fmt);
+    AMediaExtractor_selectTrack(ex, track);
+    diag_step("mediacodec: decodificando %s via %s", GetFileName(path), mime);
+
+    int src_ch = 2, src_rate = 44100, pcm_enc = 2;
+    size_t cap = 1 << 22;
+    int16_t *acc = malloc(cap);
+    size_t used = 0;
+    bool eos_in = false, eos_out = false, failed = false;
+    int idle = 0;
+
+    while (!eos_out && !failed) {
+        if (!eos_in) {
+            ssize_t idx = AMediaCodec_dequeueInputBuffer(codec, 2000);
+            if (idx >= 0) {
+                size_t bufsz = 0;
+                uint8_t *ib = AMediaCodec_getInputBuffer(codec, (size_t)idx, &bufsz);
+                ssize_t got = ib ? AMediaExtractor_readSampleData(ex, ib, 0) : -1;
+                if (got < 0) {
+                    AMediaCodec_queueInputBuffer(codec, (size_t)idx, 0, 0, 0,
+                                                 AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+                    eos_in = true;
+                } else {
+                    AMediaCodec_queueInputBuffer(codec, (size_t)idx, 0, (size_t)got,
+                                                 AMediaExtractor_getSampleTime(ex), 0);
+                    AMediaExtractor_advance(ex);
+                }
+                idle = 0;
+            }
+        }
+
+        AMediaCodecBufferInfo info;
+        memset(&info, 0, sizeof(info));
+        ssize_t oidx = AMediaCodec_dequeueOutputBuffer(codec, &info, 2000);
+        if (oidx >= 0) {
+            if (info.size > 0) {
+                size_t obufsz = 0;
+                uint8_t *ob = AMediaCodec_getOutputBuffer(codec, (size_t)oidx, &obufsz);
+                size_t need = used + (size_t)info.size + 4096;
+                if (need > cap) {
+                    while (cap < need) cap <<= 1;
+                    int16_t *na = realloc(acc, cap);
+                    if (!na) failed = true;
+                    else acc = na;
+                }
+                if (!failed) {
+                    if (pcm_enc == 4) {
+                        const float *f = (const float *)(ob + info.offset);
+                        size_t nf = (size_t)info.size / 4;
+                        for (size_t i = 0; i < nf; i++) {
+                            float v = f[i];
+                            if (v > 1.0f) v = 1.0f;
+                            if (v < -1.0f) v = -1.0f;
+                            acc[used / 2 + i] = (int16_t)(v * 32767.0f);
+                        }
+                        used += nf * 2;
+                    } else {
+                        memcpy((uint8_t *)acc + used, ob + info.offset, (size_t)info.size);
+                        used += (size_t)info.size;
+                    }
+                }
+            }
+            AMediaCodec_releaseOutputBuffer(codec, (size_t)oidx, false);
+            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) eos_out = true;
+            idle = 0;
+        } else if (oidx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            AMediaFormat *of = AMediaCodec_getOutputFormat(codec);
+            if (of) {
+                AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &src_ch);
+                AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_SAMPLE_RATE, &src_rate);
+                AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_PCM_ENCODING, &pcm_enc);
+                AMediaFormat_delete(of);
+            }
+            diag_step("mediacodec: salida %d Hz x %d ch (enc=%d)", src_rate, src_ch, pcm_enc);
+        } else if (++idle > 5000) {
+            diag_step("mediacodec: tiempo de espera agotado sin datos");
+            failed = true;
+        }
+    }
+
+    AMediaCodec_stop(codec);
+    AMediaCodec_delete(codec);
+    AMediaExtractor_delete(ex);
+    close(fd);
+
+    if (failed || used == 0) {
+        free(acc);
+        if (err[0] == 0)
+            snprintf(err, err_size, "El decodificador del sistema fallo con este archivo");
+        return NULL;
+    }
+
+    long src_frames = (long)(used / (sizeof(int16_t) * (size_t)(src_ch > 0 ? src_ch : 1)));
+    int16_t *out = convert_s16(acc, src_frames, src_rate, src_ch, out_frames);
+    free(acc);
+    diag_step("mediacodec: %ld frames nativos -> %ld frames 44100", src_frames, *out_frames);
+    return out;
+}
+#endif
+
 #if !defined(PLATFORM_ANDROID)
 /* Decode non-WAV formats through ffmpeg, reading raw s16le stereo from its stdout. */
 static int16_t *decode_with_ffmpeg(const char *path, long *out_frames, char *err, int err_size)
@@ -410,7 +574,12 @@ SongData *audio_decode(const char *path, char *err, int err_size)
         how = "stb_vorbis";
         s->samples = decode_with_stbvorbis(path, &frames);
     }
-#if !defined(PLATFORM_ANDROID)
+#if defined(PLATFORM_ANDROID)
+    if (!s->samples) {
+        how = "mediacodec";
+        s->samples = decode_with_mediacodec(path, &frames, err, err_size);
+    }
+#else
     if (!s->samples) {
         how = "ffmpeg";
         s->samples = decode_with_ffmpeg(path, &frames, err, err_size);
@@ -418,11 +587,6 @@ SongData *audio_decode(const char *path, char *err, int err_size)
 #endif
     if (!s->samples) {
         free(s);
-#if defined(PLATFORM_ANDROID)
-        snprintf(err, err_size,
-                 "Formato no soportado en Android (m4a/aac necesita ffmpeg). "
-                 "Convierte la cancion a MP3, OGG, FLAC o WAV.");
-#endif
         return NULL;
     }
 

@@ -412,6 +412,9 @@ GameStatus game_update(GameState *g)
         int n = 3;
         int prev_sel = g->pause_sel;
         g->pause_clicked = 0;
+        update_fx(g, dt);
+        draw_game(g, dt);
+        draw_pause_overlay(g);   /* registra el toque de ESTE frame */
         if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) g->pause_sel = (g->pause_sel + n - 1) % n;
         if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) g->pause_sel = (g->pause_sel + 1) % n;
         if (g->pause_sel != prev_sel) sfx_play(SFX_CLICK, 0.6f);
@@ -429,9 +432,6 @@ GameStatus game_update(GameState *g)
             case 2: return GR_QUIT;
             }
         }
-        update_fx(g, dt);
-        draw_game(g, dt);
-        draw_pause_overlay(g);
         return GR_RUNNING;
     }
 
