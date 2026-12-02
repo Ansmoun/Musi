@@ -135,6 +135,12 @@ static Rectangle highway_rect(void)
 {
     float w = (float)GetScreenWidth();
     float h = (float)GetScreenHeight();
+    /* pantalla vertical (Android): carretera centrada al estilo osu!mania
+     * movil; el HUD pasa al borde superior */
+    if (h > w) {
+        float road_w = w * 0.86f;
+        return (Rectangle){ (w - road_w) / 2.0f, 0.0f, road_w, h };
+    }
     /* estilo osu!mania: carretera estrecha acoplada a la izquierda; la derecha
      * queda para el panel de efectos */
     float road_w = w < 700.0f ? w * 0.92f : 400.0f;

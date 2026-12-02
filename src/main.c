@@ -11,6 +11,30 @@
 #include <time.h>
 #include <math.h>
 
+#if defined(PLATFORM_ANDROID)
+#include <android_native_app_glue.h>
+struct android_app *GetAndroidApp(void);
+
+/* en Android no hay HOME/TMPDIR: derivarlos de la activity para que config,
+ * cache y temporales caigan en el almacenamiento privado de la app; el
+ * directorio de musica va en el externo (visible para el usuario) */
+static void android_env_setup(void)
+{
+    struct android_app *aapp = GetAndroidApp();
+    if (!aapp || !aapp->activity) return;
+    const char *internal = aapp->activity->internalDataPath;
+    const char *external = aapp->activity->externalDataPath;
+    if (internal && *internal) {
+        setenv("HOME", internal, 1);
+        setenv("TMPDIR", internal, 1);
+    }
+    if (external && *external) setenv("MUSI_MUSIC_DIR", external, 1);
+    diag_step("android: internal=%s external=%s",
+              internal && *internal ? internal : "(nulo)",
+              external && *external ? external : "(nulo)");
+}
+#endif
+
 static void print_usage(const char *prog)
 {
     printf("Uso: %s [carpeta_de_musica]\n\n", prog);
@@ -29,6 +53,9 @@ int main(int argc, char **argv)
 
     diag_init();
     srand((unsigned)time(NULL));
+#if defined(PLATFORM_ANDROID)
+    android_env_setup();
+#endif
 
     /* MUSI_TONE=1: prueba aislada del motor de audio (tono 440 Hz, 3 s). */
     if (getenv("MUSI_TONE")) {
@@ -68,7 +95,11 @@ int main(int argc, char **argv)
     if (!getenv("MUSI_NO_VSYNC")) flags |= FLAG_VSYNC_HINT;
     diag_step("flags=0x%x (vsync=%d)", flags, (flags & FLAG_VSYNC_HINT) ? 1 : 0);
     SetConfigFlags(flags);
+#if defined(PLATFORM_ANDROID)
+    InitWindow(720, 1280, "Musi");
+#else
     InitWindow(1280, 720, "Musi - tu musica, tu ritmo");
+#endif
     /* ESC lo gestiona cada pantalla (atras/pausa); nunca cierra el programa */
     SetExitKey(KEY_NULL);
     diag_step("tras InitWindow");

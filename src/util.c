@@ -105,7 +105,16 @@ void config_load(Config *c)
     c->dim = 0.25f;
     c->doubles = 0;
     c->holds = 0;
-    snprintf(c->music_dir, sizeof(c->music_dir), "music");
+#if defined(PLATFORM_ANDROID)
+    /* almacenamiento externo propio de la app: el usuario copia sus canciones
+     * ahi con el explorador de archivos, sin permisos de almacenamiento */
+    const char *ext = getenv("MUSI_MUSIC_DIR");
+    if (ext && *ext) {
+        snprintf(c->music_dir, sizeof(c->music_dir), "%s/music", ext);
+        mkdir(c->music_dir, 0755);
+    } else
+#endif
+        snprintf(c->music_dir, sizeof(c->music_dir), "music");
 
     char *dir = user_config_dir();
     if (!dir) return;

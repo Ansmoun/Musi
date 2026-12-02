@@ -583,16 +583,17 @@ static void draw_title(App *app)
 {
     app->title_time += GetFrameTime();
     int w = GetScreenWidth(), h = GetScreenHeight();
+    bool portrait = h > w;
     draw_menu_bg(app->title_time);
 
     /* ---- columna izquierda: logo + menu acoplado a la izquierda ---- */
-    const int mx = 72;              /* margen izquierdo del menu */
-    const int mw = 360;             /* ancho de los botones */
+    const int mx = portrait ? 32 : 72;   /* margen izquierdo del menu */
+    const int mw = portrait ? w - 64 : 360; /* ancho de los botones */
 
     float pulse = 0.5f + 0.5f * sinf(app->title_time * 2.0f);
     Color glow = ACCENT;
     glow.a = (unsigned char)(26 + 26 * pulse);
-    DRAW_CIRCLE_GRADIENT(mx + 120, 120, 300.0f, glow, ((Color){ 15, 14, 23, 0 }));
+    DRAW_CIRCLE_GRADIENT(mx + 120, 120, portrait ? 260.0f : 300.0f, glow, ((Color){ 15, 14, 23, 0 }));
 
     int fs = 96;
     const char *name = "MUSI";
@@ -606,10 +607,13 @@ static void draw_title(App *app)
     const char *items[3] = { "JUGAR", "OPCIONES", "SALIR" };
     Rectangle btns[3];
     for (int i = 0; i < 3; i++)
-        btns[i] = (Rectangle){ mx, 300 + i * 76, mw, 58 };
+        btns[i] = (Rectangle){ (float)mx, 300 + i * 76, (float)mw, 58 };
 
-    /* ---- panel derecho: mejores puntajes de la biblioteca ---- */
-    Rectangle rp = { mx + mw + 70, 74, (float)w - (mx + mw + 70) - 64, (float)h - 148 };
+    /* ---- panel de mejores puntajes: a la derecha en horizontal, debajo en
+     * vertical ---- */
+    Rectangle rp = portrait
+        ? (Rectangle){ 32, 300 + 3 * 76 + 24, (float)w - 64, (float)h - (300 + 3 * 76 + 24) - 32 }
+        : (Rectangle){ mx + mw + 70, 74, (float)w - (mx + mw + 70) - 64, (float)h - 148 };
     panel(rp, 205);
     {
         int rx = (int)rp.x + 26;
@@ -800,8 +804,13 @@ static void draw_browser(App *app)
     if (IsKeyReleased(KEY_BACKSPACE)) bs_guard = false;
 
     /* layout: fila 2 = buscador + filtros + dificultad; paneles debajo */
-    Rectangle list = { 40, 132, w * 0.58f, (float)h - 132 - 58 };
-    Rectangle info = { list.x + list.width + 20, 132, (float)w - list.x - list.width - 60,
+    bool portrait = h > w;
+    Rectangle list = portrait
+        ? (Rectangle){ 40, 132, (float)w - 80, (float)h * 0.42f }
+        : (Rectangle){ 40, 132, w * 0.58f, (float)h - 132 - 58 };
+    Rectangle info = portrait
+        ? (Rectangle){ 40, list.y + list.height + 16, (float)w - 80, (float)h - list.y - list.height - 74 }
+        : (Rectangle){ list.x + list.width + 20, 132, (float)w - list.x - list.width - 60,
                        (float)h - 132 - 58 };
     float row_h = 52;
     int visible = (int)((list.height - 16) / row_h);
@@ -1101,12 +1110,16 @@ static void draw_songinfo(App *app)
     }
     bool play = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
 
-    /* panel izquierdo: portada grande + nombre */
-    Rectangle lp = { 40, 96, 380, (float)h - 96 - 60 };
+    /* panel izquierdo: portada grande + nombre (apilado en vertical) */
+    bool portrait = h > w;
+    Rectangle lp = portrait
+        ? (Rectangle){ 40, 60, (float)w - 80, 260 }
+        : (Rectangle){ 40, 96, 380, (float)h - 96 - 60 };
     panel(lp, 215);
     {
         Texture2D *cov = cover_get(app, song);
-        Rectangle cov_box = { lp.x + 40, lp.y + 28, lp.width - 80, lp.width - 80 };
+        float cov_side = portrait ? lp.height - 56 : lp.width - 80;
+        Rectangle cov_box = { lp.x + 40, lp.y + 28, cov_side, cov_side };
         DrawRectangleRounded(cov_box, 0.06f, 8, (Color){ 0, 0, 0, 90 });
         if (cov) {
             float tw = (float)cov->width, th = (float)cov->height;
@@ -1133,8 +1146,11 @@ static void draw_songinfo(App *app)
                      TEXT_MAIN, lp.width - 56);
     }
 
-    /* panel derecho: datos + opciones de la partida */
-    Rectangle rp = { lp.x + lp.width + 20, lp.y, (float)w - lp.x - lp.width - 100, lp.height };
+    /* panel derecho: datos + opciones de la partida (debajo en vertical) */
+    Rectangle rp = portrait
+        ? (Rectangle){ 40, lp.y + lp.height + 16, (float)w - 80,
+                       (float)h - lp.y - lp.height - 76 }
+        : (Rectangle){ lp.x + lp.width + 20, lp.y, (float)w - lp.x - lp.width - 100, lp.height };
     panel(rp, 215);
     {
         int rx = (int)rp.x + 28;
