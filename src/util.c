@@ -325,26 +325,39 @@ static int cmp_str(const void *a, const void *b)
     return strcasecmp(*(const char **)a, *(const char **)b);
 }
 
-char **list_songs(const char *dir, int *out_count)
+static void list_songs_walk(const char *dir, int depth, char ***list, int *count, int *cap)
 {
-    *out_count = 0;
+    if (depth > 6) return;
     DIR *d = opendir(dir);
-    if (!d) return NULL;
-    int cap = 32, count = 0;
-    char **list = malloc(sizeof(char *) * cap);
+    if (!d) return;
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
-        if (!is_audio_file(e->d_name)) continue;
         char full[1024];
         snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
         struct stat st;
-        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        if (count == cap) { cap *= 2; list = realloc(list, sizeof(char *) * cap); }
-        list[count++] = str_dup(full);
+        if (stat(full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            list_songs_walk(full, depth + 1, list, count, cap);
+            continue;
+        }
+        if (!S_ISREG(st.st_mode) || !is_audio_file(e->d_name)) continue;
+        if (*count == *cap) {
+            *cap *= 2;
+            *list = realloc(*list, sizeof(char *) * (size_t)*cap);
+        }
+        (*list)[(*count)++] = str_dup(full);
     }
     closedir(d);
-    qsort(list, count, sizeof(char *), cmp_str);
+}
+
+char **list_songs(const char *dir, int *out_count)
+{
+    *out_count = 0;
+    int cap = 32, count = 0;
+    char **list = malloc(sizeof(char *) * cap);
+    list_songs_walk(dir, 0, &list, &count, &cap);
+    qsort(list, (size_t)count, sizeof(char *), cmp_str);
     *out_count = count;
     return list;
 }

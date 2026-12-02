@@ -53,6 +53,33 @@ static float ease_out(float t)
     return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
 }
 
+static bool ci_contains(const char *hay, const char *needle)
+{
+    if (!needle[0]) return true;
+    size_t nl = strlen(needle);
+    for (; *hay; hay++)
+        if (strncasecmp(hay, needle, nl) == 0) return true;
+    return false;
+}
+
+static void browser_rebuild_view(App *app)
+{
+    if (app->fview_cap < app->song_count) {
+        app->fview_cap = app->song_count + 32;
+        app->fview = realloc(app->fview, sizeof(int) * (size_t)app->fview_cap);
+    }
+    int n = 0;
+    for (int i = 0; i < app->song_count; i++) {
+        if (app->filter[0] && !ci_contains(GetFileName(app->songs[i]), app->filter)) continue;
+        if (app->filter_mode == 1 && scores_plays_total(app->songs[i]) == 0) continue;
+        if (app->filter_mode == 2 && scores_plays_total(app->songs[i]) > 0) continue;
+        app->fview[n++] = i;
+    }
+    app->fview_n = n;
+    if (app->song_sel >= n) app->song_sel = n > 0 ? n - 1 : 0;
+    if (app->song_sel < 0) app->song_sel = 0;
+}
+
 static void free_songs(App *app)
 {
     for (int i = 0; i < app->song_count; i++) free(app->songs[i]);
@@ -68,11 +95,13 @@ static void load_music_dir(App *app)
     if (!app->songs) { app->songs = malloc(sizeof(char *)); app->song_count = 0; }
     if (app->song_sel >= app->song_count) app->song_sel = 0;
     app->scroll_off = 0;
+    browser_rebuild_view(app);
 }
 
 static void start_analysis(App *app)
 {
-    snprintf(app->current_song, sizeof(app->current_song), "%s", app->songs[app->song_sel]);
+    int idx = app->fview_n > 0 ? app->fview[app->song_sel] : 0;
+    snprintf(app->current_song, sizeof(app->current_song), "%s", app->songs[idx]);
     app->analyze_started = false;
     app->analyze_err[0] = 0;
     app->screen = SCR_ANALYZE;
@@ -378,43 +407,41 @@ static void draw_browser(App *app)
 {
     int w = GetScreenWidth(), h = GetScreenHeight();
     draw_menu_bg((float)GetTime() * 0.4f);
-    int n = app->song_count;
+    browser_rebuild_view(app);
+    int n = app->fview_n;
     int lanes = key_mode_lanes(app->config.key_mode);
 
     int prev_sel = app->song_sel;
     int prev_diff = (int)app->config.difficulty;
 
-    if (IsKeyPressed(KEY_ESCAPE)) { sfx_play(SFX_BACK, 0.8f); app->screen = SCR_TITLE; }
-    if (IsKeyPressed(KEY_O)) { sfx_play(SFX_CONFIRM, 0.7f); app->screen = SCR_OPTIONS; }
-    if (IsKeyPressed(KEY_R)) { sfx_play(SFX_CLICK, 0.7f); load_music_dir(app); }
+    bool filter_active = app->filter[0] != 0;
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        sfx_play(SFX_BACK, 0.8f);
+        if (filter_active || app->filter_mode != 0) {
+            app->filter[0] = 0;
+            app->filter_mode = 0;
+            browser_rebuild_view(app);
+        } else app->screen = SCR_TITLE;
+    }
+    if (!filter_active && IsKeyPressed(KEY_O)) { sfx_play(SFX_CONFIRM, 0.7f); app->screen = SCR_OPTIONS; }
+    if (!filter_active && IsKeyPressed(KEY_R)) { sfx_play(SFX_CLICK, 0.7f); load_music_dir(app); }
 
-    /* busqueda incremental por prefijo */
-    static char search_buf[24];
-    static double search_until = 0;
+    /* busqueda por texto (filtra la lista) */
     int ch;
-    bool search_changed = false;
     while ((ch = GetCharPressed()) > 0) {
-        if (ch >= 32 && ch < 127 && strlen(search_buf) < sizeof(search_buf) - 1) {
-            search_buf[strlen(search_buf)] = (char)ch;
-            search_changed = true;
+        if (ch >= 32 && ch < 127 && strlen(app->filter) < sizeof(app->filter) - 1) {
+            size_t len = strlen(app->filter);
+            app->filter[len] = (char)ch;
+            app->filter[len + 1] = 0;
+            browser_rebuild_view(app);
         }
     }
     if (IsKeyPressed(KEY_BACKSPACE)) {
-        size_t len = strlen(search_buf);
-        if (len > 0) { search_buf[len - 1] = 0; search_changed = true; }
-    }
-    if (search_changed) {
-        search_until = GetTime() + 1.0;
-        if (search_buf[0]) {
-            for (int i = 0; i < n; i++) {
-                if (strncasecmp(GetFileName(app->songs[i]), search_buf, strlen(search_buf)) == 0) {
-                    app->song_sel = i;
-                    break;
-                }
-            }
+        size_t len = strlen(app->filter);
+        if (len > 0) {
+            app->filter[len - 1] = 0;
+            browser_rebuild_view(app);
         }
-    } else if (search_buf[0] && GetTime() > search_until) {
-        search_buf[0] = 0;
     }
 
     /* layout */
@@ -475,13 +502,28 @@ static void draw_browser(App *app)
         px += pill_w + gap;
     }
 
+    /* filtros de biblioteca (izquierda de las pills de dificultad) */
+    static const char *mode_names[3] = { "TODAS", "JUGADAS", "NUEVAS" };
+    for (int i = 0; i < 3; i++) {
+        Rectangle mr = { 40 + i * 116, 112, 106, 34 };
+        if (ui_chip(mr, mode_names[i], app->filter_mode == i, 15)) {
+            app->filter_mode = i;
+            browser_rebuild_view(app);
+            sfx_play(SFX_CLICK, 0.7f);
+        }
+    }
+
     /* lista de canciones */
     panel(list, 200);
-    if (search_buf[0]) {
-        char sb[64];
-        snprintf(sb, sizeof(sb), "Busqueda: %s_", search_buf);
-        int sbw = text_measure(sb, 16);
-        text_draw(sb, (int)(list.x + list.width) - sbw - 14, (int)list.y + 10, 16, ACCENT2);
+    {
+        char sb[96];
+        snprintf(sb, sizeof(sb), "Buscar: %s_", app->filter);
+        text_draw(sb, (int)list.x + 14, (int)list.y + 10, 16,
+                  filter_active ? ACCENT2 : TEXT_SUB);
+        char cnt[64];
+        snprintf(cnt, sizeof(cnt), "%d de %d", n, app->song_count);
+        int cw = text_measure(cnt, 15);
+        text_draw(cnt, (int)(list.x + list.width) - cw - 14, (int)list.y + 11, 15, TEXT_SUB);
     }
     int first = 0;
     if (n > visible) {
@@ -490,16 +532,22 @@ static void draw_browser(App *app)
         if (first < 0) first = 0;
     }
     if (n == 0) {
-        center_text("No hay canciones aqui.", (int)list.y + (int)list.height / 2 - 40, 22, TEXT_SUB);
-        char hint[600];
-        snprintf(hint, sizeof(hint),
-                 "Copia musica en '%s' o arrastra archivos a la ventana.",
-                 app->config.music_dir);
-        center_text(hint, (int)list.y + (int)list.height / 2, 16, TEXT_SUB);
+        if (app->song_count == 0) {
+            center_text("No hay canciones aqui.", (int)list.y + (int)list.height / 2 - 40, 22, TEXT_SUB);
+            char hint[600];
+            snprintf(hint, sizeof(hint),
+                     "Configura tu directorio en Opciones (tecla O) o arrastra archivos a la ventana.");
+            center_text(hint, (int)list.y + (int)list.height / 2, 16, TEXT_SUB);
+        } else {
+            center_text("Sin coincidencias.", (int)list.y + (int)list.height / 2 - 20, 20, TEXT_SUB);
+            center_text("Escribe para buscar; BACKSPACE borra; ESC limpia el filtro.",
+                        (int)list.y + (int)list.height / 2 + 10, 15, TEXT_SUB);
+        }
     } else {
         Vector2 m = GetMousePosition();
         int yy = (int)list.y + 10;
         for (int i = first; i < n && i < first + visible; i++, yy += (int)row_h) {
+            int si = app->fview[i];
             Rectangle row = { list.x + 10, (float)yy, list.width - 20, row_h - 8 };
             bool sel = i == app->song_sel;
             bool hov = CheckCollisionPointRec(m, row);
@@ -507,16 +555,16 @@ static void draw_browser(App *app)
             else if (hov) DrawRectangleRounded(row, 0.25f, 8, (Color){ 255, 255, 255, 10 });
             /* franja de color */
             Rectangle stripe = { row.x + 6, row.y + 8, 5, row.height - 16 };
-            Color sc = STRIPE[i % 5];
+            Color sc = STRIPE[si % 5];
             sc.a = sel ? 255 : 120;
             DrawRectangleRec(stripe, sc);
             /* nombre */
             char shortname[448];
-            snprintf(shortname, sizeof(shortname), "%s", GetFileName(app->songs[i]));
+            snprintf(shortname, sizeof(shortname), "%s", GetFileName(app->songs[si]));
             text_draw(shortname, (int)row.x + 24, (int)row.y + 6, 19,
                       sel ? TEXT_MAIN : hov ? TEXT_MAIN : TEXT_SUB);
             /* record */
-            const BestScore *best = scores_find(app->songs[i], app->config.difficulty, lanes);
+            const BestScore *best = scores_find(app->songs[si], app->config.difficulty, lanes);
             if (best) {
                 char sb[64];
                 snprintf(sb, sizeof(sb), "%d", best->score);
@@ -543,12 +591,13 @@ static void draw_browser(App *app)
     int ix = (int)info.x + 22;
     text_draw("INFORMACION", ix, (int)info.y + 16, 15, ACCENT2);
     if (n > 0) {
+        int csi = app->fview[app->song_sel];
         char nm[448];
-        snprintf(nm, sizeof(nm), "%s", GetFileName(app->songs[app->song_sel]));
+        snprintf(nm, sizeof(nm), "%s", GetFileName(app->songs[csi]));
         text_draw(nm, ix, (int)info.y + 46, 17, TEXT_MAIN);
 
         int notes = 0; float bpm = 0, dur = 0;
-        bool has = chart_stats(app->songs[app->song_sel], app->config.difficulty, lanes,
+        bool has = chart_stats(app->songs[csi], app->config.difficulty, lanes,
                                &notes, &bpm, &dur);
         char line[256];
         if (has) {
@@ -564,8 +613,8 @@ static void draw_browser(App *app)
             text_draw("Se analizara al jugar (una vez).", ix, (int)info.y + 108, 16, TEXT_SUB);
         }
 
-        const BestScore *best = scores_find(app->songs[app->song_sel], app->config.difficulty, lanes);
-        int plays = scores_plays_total(app->songs[app->song_sel]);
+        const BestScore *best = scores_find(app->songs[csi], app->config.difficulty, lanes);
+        int plays = scores_plays_total(app->songs[csi]);
         DrawLine(ix, (int)(info.y + 140), (int)(info.x + info.width - 22), (int)(info.y + 140),
                  PANEL_BORDER);
         text_draw("MEJOR MARCA", ix, (int)info.y + 156, 15, ACCENT2);
@@ -591,7 +640,7 @@ static void draw_browser(App *app)
 
     char hint[256];
     snprintf(hint, sizeof(hint),
-             "UP/DOWN elegir  -  ENTER jugar  -  LEFT/RIGHT dificultad  -  [O]pciones  -  [R] refrescar  -  ESC atras");
+             "Escribe para buscar  -  UP/DOWN elegir  -  ENTER jugar  -  LEFT/RIGHT dificultad  -  [O]pciones  -  [R] refrescar  -  ESC atras");
     center_text(hint, h - 42, 14, TEXT_SUB);
 }
 
@@ -602,18 +651,68 @@ static void draw_options(App *app)
     int w = GetScreenWidth(), h = GetScreenHeight();
     draw_menu_bg((float)GetTime() * 0.4f);
 
-    if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+    /* modal de directorio de musica */
+    static bool dir_modal = false;
+    static char dir_buf[512];
+    static bool dir_invalid = false;
+    if (dir_modal) {
+        int c;
+        while ((c = GetCharPressed()) > 0) {
+            if (c >= 32 && c < 127 && strlen(dir_buf) < sizeof(dir_buf) - 1) {
+                size_t len = strlen(dir_buf);
+                dir_buf[len] = (char)c;
+                dir_buf[len + 1] = 0;
+                dir_invalid = false;
+            }
+        }
+        if (IsKeyPressed(KEY_BACKSPACE)) {
+            size_t len = strlen(dir_buf);
+            if (len > 0) dir_buf[len - 1] = 0;
+            dir_invalid = false;
+        }
+        if (IsKeyPressed(KEY_ESCAPE)) dir_modal = false;
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+            if (dir_buf[0] && DirectoryExists(dir_buf)) {
+                app_set_music_dir(app, dir_buf);
+                config_save(&app->config);
+                dir_modal = false;
+                sfx_play(SFX_CONFIRM, 0.9f);
+            } else {
+                dir_invalid = true;
+                sfx_play(SFX_BACK, 0.7f);
+            }
+        }
+        DrawRectangle(0, 0, w, h, (Color){ 8, 7, 13, 180 });
+        Rectangle d = { (float)w / 2 - 330, (float)h / 2 - 110, 660, 220 };
+        panel(d, 250);
+        center_text("DIRECTORIO DE MUSICA", (int)d.y + 26, 22, TEXT_MAIN);
+        center_text("Se escanea la carpeta y sus subcarpetas.", (int)d.y + 58, 15, TEXT_SUB);
+        Rectangle box = { d.x + 30, d.y + 86, d.width - 60, 46 };
+        DrawRectangleRounded(box, 0.3f, 8, (Color){ 255, 255, 255, 14 });
+        DrawRectangleRoundedLinesEx(box, 0.3f, 8, 1.6f, ACCENT_SOFT);
+        char shown[512];
+        snprintf(shown, sizeof(shown), "%s_", dir_buf);
+        text_draw(shown, (int)box.x + 14, (int)box.y + 12, 19, TEXT_MAIN);
+        if (dir_invalid)
+            center_text("La ruta no existe o no es un directorio", (int)d.y + 150, 15,
+                        (Color){ 255, 120, 130, 255 });
+        center_text("[ENTER] aplicar   -   [ESC] cancelar", (int)d.y + 182, 15, TEXT_SUB);
+        return;
+    }
+
+    /* filas: JUEGO (0-3) AUDIO (4-6) VISUAL (7) */
+    enum { R_SPEED, R_DIFF, R_KEYS, R_DIR, R_MUSIC, R_SFX, R_OFFSET, R_DIM, R_COUNT };
+    const int rows = R_COUNT;
+    static int sel = 0;
+    if (sel >= rows) sel = 0;
+
+    if (IsKeyPressed(KEY_ESCAPE) ||
+        ((IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && sel != R_DIR)) {
         sfx_play(SFX_BACK, 0.8f);
         config_save(&app->config);
         app->screen = SCR_BROWSER;
         return;
     }
-
-    /* filas: JUEGO (0-2) AUDIO (3-5) VISUAL (6) */
-    enum { R_SPEED, R_DIFF, R_KEYS, R_MUSIC, R_SFX, R_OFFSET, R_DIM, R_COUNT };
-    const int rows = R_COUNT;
-    static int sel = 0;
-    if (sel >= rows) sel = 0;
 
     int prev_sel = sel;
     if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) sel = (sel + rows - 1) % rows;
@@ -628,7 +727,7 @@ static void draw_options(App *app)
     {
         int y = y0;
         const char *sections[3] = { "JUEGO", "AUDIO", "VISUAL" };
-        int sec_rows[3] = { 3, 3, 1 };
+        int sec_rows[3] = { 4, 3, 1 };
         int idx = 0;
         for (int s = 0; s < 3; s++) {
             y += hdr_h - 22; /* espacio + titulo compacto */
@@ -674,6 +773,8 @@ static void draw_options(App *app)
             app->config.key_mode = (app->config.key_mode + left + 3) % 3;
             changed = true;
             break;
+        case R_DIR:
+            break; /* se aplica con ENTER (modal) */
         case R_MUSIC: {
             float nv = app->config.volume + left * 0.05f;
             if (nv < 0) nv = 0;
@@ -710,13 +811,18 @@ static void draw_options(App *app)
     center_text("OPCIONES", 44, 30, TEXT_MAIN);
 
     const char *names[R_COUNT] = {
-        "Velocidad", "Dificultad", "Modo de teclas",
+        "Velocidad", "Dificultad", "Modo de teclas", "Directorio",
         "Musica", "Efectos", "Offset de audio", "Oscurecer fondo"
     };
     char vals[R_COUNT][96];
     snprintf(vals[R_SPEED], 96, "%d", app->config.scroll_speed);
     snprintf(vals[R_DIFF], 96, "%s", difficulty_name(app->config.difficulty));
     snprintf(vals[R_KEYS], 96, "%s", key_mode_name(app->config.key_mode));
+    {
+        const char *md = app->config.music_dir;
+        size_t ml = strlen(md);
+        snprintf(vals[R_DIR], 96, "%s%s", ml > 88 ? "..." : "", md + (ml > 88 ? ml - 88 : 0));
+    }
     snprintf(vals[R_MUSIC], 96, "%d%%", (int)(app->config.volume * 100));
     snprintf(vals[R_SFX], 96, "%d%%", (int)(app->config.sfx_volume * 100));
     snprintf(vals[R_OFFSET], 96, "%+d ms", app->config.offset_ms);
@@ -726,6 +832,7 @@ static void draw_options(App *app)
         "rapidez de caida de las notas",
         "densidad del chart generado",
         "3K: D F J  -  4K: D F J K  -  5K: D F ESPACIO J K",
+        "[ENTER] escribir ruta de tu biblioteca (con subcarpetas)",
         "volumen de la musica",
         "volumen de clicks y juicios",
         "mas alto = notas tarde (si te suena adelantado, subelo)",
@@ -740,11 +847,18 @@ static void draw_options(App *app)
         int vw = text_measure(vals[i], 21);
         text_draw(vals[i], w / 2 + 216 - vw, y, 21, act ? ACCENT : TEXT_SUB);
         text_draw(help[i], w / 2 - 290, y + 24, 13, TEXT_SUB);
-        if (act) {
+        if (act && i != R_DIR) {
             Color ha = CheckCollisionPointRec(m, btn_l[i]) ? ACCENT : ACCENT_SOFT;
             Color hb = CheckCollisionPointRec(m, btn_r[i]) ? ACCENT : ACCENT_SOFT;
             text_draw("<", (int)btn_l[i].x + 10, y, 22, ha);
             text_draw(">", (int)btn_r[i].x + 10, y, 22, hb);
+        }
+        if (act && i == R_DIR &&
+            (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))) {
+            snprintf(dir_buf, sizeof(dir_buf), "%s", app->config.music_dir);
+            dir_invalid = false;
+            dir_modal = true;
+            sfx_play(SFX_CONFIRM, 0.8f);
         }
         if (i == R_MUSIC || i == R_SFX || i == R_DIM) {
             float v = i == R_MUSIC ? app->config.volume

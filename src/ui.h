@@ -24,8 +24,13 @@ typedef struct {
 
     char    **songs;
     int       song_count;
-    int       song_sel;
+    int       song_sel;      /* indice dentro de fview */
     float     scroll_off;
+
+    char      filter[48];    /* busqueda del navegador */
+    int       filter_mode;   /* 0 todas, 1 jugadas, 2 sin jugar */
+    int      *fview;         /* indices de songs que pasan el filtro */
+    int       fview_n, fview_cap;
 
     char      current_song[1024];
     Chart    *chart;
