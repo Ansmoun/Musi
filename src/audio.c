@@ -10,6 +10,119 @@
 #include <string.h>
 #include <ctype.h>
 
+/* decodificadores nativos (cabeceras unicas, dominio publico): permiten
+ * reproducir MP3/FLAC/OGG sin ffmpeg, imprescindible en Android */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wchar-subscripts"
+#pragma GCC diagnostic ignored "-Wtype-limits"
+/* prefijo musi_: raylib ya instancia dr_mp3 y stb_vorbis dentro de raudio.c
+ * (y versiones nuevas tambien dr_flac); renombramos los nuestros para no
+ * chocar en el enlace con ninguna version de raylib */
+#define drflac_close                  musi_drflac_close
+#define drflac_free                   musi_drflac_free
+#define drflac_init_cuesheet_track_iterator musi_drflac_init_cuesheet_track_iterator
+#define drflac_init_vorbis_comment_iterator musi_drflac_init_vorbis_comment_iterator
+#define drflac_next_cuesheet_track    musi_drflac_next_cuesheet_track
+#define drflac_next_vorbis_comment    musi_drflac_next_vorbis_comment
+#define drflac_open                   musi_drflac_open
+#define drflac_open_and_read_pcm_frames_f32 musi_drflac_open_and_read_pcm_frames_f32
+#define drflac_open_and_read_pcm_frames_s16 musi_drflac_open_and_read_pcm_frames_s16
+#define drflac_open_and_read_pcm_frames_s32 musi_drflac_open_and_read_pcm_frames_s32
+#define drflac_open_file              musi_drflac_open_file
+#define drflac_open_file_and_read_pcm_frames_f32 musi_drflac_open_file_and_read_pcm_frames_f32
+#define drflac_open_file_and_read_pcm_frames_s16 musi_drflac_open_file_and_read_pcm_frames_s16
+#define drflac_open_file_and_read_pcm_frames_s32 musi_drflac_open_file_and_read_pcm_frames_s32
+#define drflac_open_file_w            musi_drflac_open_file_w
+#define drflac_open_file_with_metadata musi_drflac_open_file_with_metadata
+#define drflac_open_file_with_metadata_w musi_drflac_open_file_with_metadata_w
+#define drflac_open_memory            musi_drflac_open_memory
+#define drflac_open_memory_and_read_pcm_frames_f32 musi_drflac_open_memory_and_read_pcm_frames_f32
+#define drflac_open_memory_and_read_pcm_frames_s16 musi_drflac_open_memory_and_read_pcm_frames_s16
+#define drflac_open_memory_and_read_pcm_frames_s32 musi_drflac_open_memory_and_read_pcm_frames_s32
+#define drflac_open_memory_with_metadata musi_drflac_open_memory_with_metadata
+#define drflac_open_relaxed           musi_drflac_open_relaxed
+#define drflac_open_with_metadata     musi_drflac_open_with_metadata
+#define drflac_open_with_metadata_relaxed musi_drflac_open_with_metadata_relaxed
+#define drflac_read_pcm_frames_f32    musi_drflac_read_pcm_frames_f32
+#define drflac_read_pcm_frames_s16    musi_drflac_read_pcm_frames_s16
+#define drflac_read_pcm_frames_s32    musi_drflac_read_pcm_frames_s32
+#define drflac_seek_to_pcm_frame      musi_drflac_seek_to_pcm_frame
+#define drflac_version                musi_drflac_version
+#define drflac_version_string         musi_drflac_version_string
+#define drmp3_bind_seek_table         musi_drmp3_bind_seek_table
+#define drmp3_calculate_seek_points   musi_drmp3_calculate_seek_points
+#define drmp3dec_decode_frame         musi_drmp3dec_decode_frame
+#define drmp3dec_f32_to_s16           musi_drmp3dec_f32_to_s16
+#define drmp3dec_init                 musi_drmp3dec_init
+#define drmp3_free                    musi_drmp3_free
+#define drmp3_get_mp3_and_pcm_frame_count musi_drmp3_get_mp3_and_pcm_frame_count
+#define drmp3_get_mp3_frame_count     musi_drmp3_get_mp3_frame_count
+#define drmp3_get_pcm_frame_count     musi_drmp3_get_pcm_frame_count
+#define drmp3_init                    musi_drmp3_init
+#define drmp3_init_file               musi_drmp3_init_file
+#define drmp3_init_file_w             musi_drmp3_init_file_w
+#define drmp3_init_file_with_metadata musi_drmp3_init_file_with_metadata
+#define drmp3_init_file_with_metadata_w musi_drmp3_init_file_with_metadata_w
+#define drmp3_init_memory             musi_drmp3_init_memory
+#define drmp3_init_memory_with_metadata musi_drmp3_init_memory_with_metadata
+#define drmp3_malloc                  musi_drmp3_malloc
+#define drmp3_open_and_read_pcm_frames_f32 musi_drmp3_open_and_read_pcm_frames_f32
+#define drmp3_open_and_read_pcm_frames_s16 musi_drmp3_open_and_read_pcm_frames_s16
+#define drmp3_open_file_and_read_pcm_frames_f32 musi_drmp3_open_file_and_read_pcm_frames_f32
+#define drmp3_open_file_and_read_pcm_frames_s16 musi_drmp3_open_file_and_read_pcm_frames_s16
+#define drmp3_open_memory_and_read_pcm_frames_f32 musi_drmp3_open_memory_and_read_pcm_frames_f32
+#define drmp3_open_memory_and_read_pcm_frames_s16 musi_drmp3_open_memory_and_read_pcm_frames_s16
+#define drmp3_read_pcm_frames_f32     musi_drmp3_read_pcm_frames_f32
+#define drmp3_read_pcm_frames_s16     musi_drmp3_read_pcm_frames_s16
+#define drmp3_seek_to_pcm_frame       musi_drmp3_seek_to_pcm_frame
+#define drmp3_uninit                  musi_drmp3_uninit
+#define drmp3_version                 musi_drmp3_version
+#define drmp3_version_string          musi_drmp3_version_string
+#define stb_vorbis_close              musi_stb_vorbis_close
+#define stb_vorbis_decode_filename    musi_stb_vorbis_decode_filename
+#define stb_vorbis_decode_memory      musi_stb_vorbis_decode_memory
+#define stb_vorbis_get_comment        musi_stb_vorbis_get_comment
+#define stb_vorbis_get_error          musi_stb_vorbis_get_error
+#define stb_vorbis_get_file_offset    musi_stb_vorbis_get_file_offset
+#define stb_vorbis_get_frame_float    musi_stb_vorbis_get_frame_float
+#define stb_vorbis_get_frame_short    musi_stb_vorbis_get_frame_short
+#define stb_vorbis_get_frame_short_interleaved musi_stb_vorbis_get_frame_short_interleaved
+#define stb_vorbis_get_info           musi_stb_vorbis_get_info
+#define stb_vorbis_get_playback_sample_offset musi_stb_vorbis_get_playback_sample_offset
+#define stb_vorbis_get_playback_sample_offset64 musi_stb_vorbis_get_playback_sample_offset64
+#define stb_vorbis_get_sample_offset  musi_stb_vorbis_get_sample_offset
+#define stb_vorbis_get_sample_offset64 musi_stb_vorbis_get_sample_offset64
+#define stb_vorbis_get_samples_float  musi_stb_vorbis_get_samples_float
+#define stb_vorbis_get_samples_float_interleaved musi_stb_vorbis_get_samples_float_interleaved
+#define stb_vorbis_get_samples_short  musi_stb_vorbis_get_samples_short
+#define stb_vorbis_get_samples_short_interleaved musi_stb_vorbis_get_samples_short_interleaved
+#define stb_vorbis_open_file          musi_stb_vorbis_open_file
+#define stb_vorbis_open_filename      musi_stb_vorbis_open_filename
+#define stb_vorbis_open_file_section  musi_stb_vorbis_open_file_section
+#define stb_vorbis_open_memory        musi_stb_vorbis_open_memory
+#define stb_vorbis_seek               musi_stb_vorbis_seek
+#define stb_vorbis_seek64             musi_stb_vorbis_seek64
+#define stb_vorbis_seek_frame         musi_stb_vorbis_seek_frame
+#define stb_vorbis_seek_frame64       musi_stb_vorbis_seek_frame64
+#define stb_vorbis_seek_start         musi_stb_vorbis_seek_start
+#define stb_vorbis_stream_length_in_samples musi_stb_vorbis_stream_length_in_samples
+#define stb_vorbis_stream_length_in_samples64 musi_stb_vorbis_stream_length_in_samples64
+#define stb_vorbis_stream_length_in_seconds musi_stb_vorbis_stream_length_in_seconds
+
+#define DR_MP3_IMPLEMENTATION
+#include "external/dr_mp3.h"
+#define DR_FLAC_IMPLEMENTATION
+#include "external/dr_flac.h"
+#define STB_VORBIS_IMPLEMENTATION
+#define STB_VORBIS_NO_PUSHDATA_API
+#include "external/stb_vorbis.c"
+#pragma GCC diagnostic pop
+
 /* buffer grande: en equipos lentos (Celeron 847) un frame trabado de ~100 ms
  * agotaba el buffer de 2048 frames (~46 ms) y el audio se cortaba */
 #define STREAM_BUFFER_FRAMES 8192
@@ -115,6 +228,77 @@ static int16_t *load_wav_memory(const uint8_t *data, long size, long *out_frames
     return out;
 }
 
+/* variante de convert_pcm para PCM s16 ya decodificado (dr_mp3/dr_flac/ogg) */
+static int16_t *convert_s16(const int16_t *src, long src_frames, int src_rate,
+                            int src_ch, long *out_frames)
+{
+    if (!src || src_frames < 1 || src_rate < 4000 || src_ch < 1 || src_ch > 8)
+        return NULL;
+    const long dst_rate = 44100;
+    long dst_frames = (long)((double)src_frames * dst_rate / src_rate);
+    if (dst_frames < 1) return NULL;
+    int16_t *out = malloc(sizeof(int16_t) * dst_frames * 2);
+    if (!out) return NULL;
+    double step = (double)src_rate / dst_rate;
+    double pos = 0.0;
+    for (long i = 0; i < dst_frames; i++) {
+        long i0 = (long)pos;
+        if (i0 >= src_frames) i0 = src_frames - 1;
+        long i1 = i0 + 1 < src_frames ? i0 + 1 : i0;
+        float t = (float)(pos - i0);
+        for (int ch = 0; ch < 2; ch++) {
+            int c = ch < src_ch ? ch : src_ch - 1;
+            float s0 = src[i0 * src_ch + c] / 32768.0f;
+            float s1 = src[i1 * src_ch + c] / 32768.0f;
+            out[i * 2 + ch] = f32_to_s16(s0 + (s1 - s0) * t);
+        }
+        pos += step;
+    }
+    *out_frames = dst_frames;
+    return out;
+}
+
+static int16_t *decode_with_drmp3(const char *path, long *out_frames)
+{
+    drmp3 mp3;
+    if (!drmp3_init_file(&mp3, path, NULL)) return NULL;
+    drmp3_uint64 frames = drmp3_get_pcm_frame_count(&mp3);
+    int rate = mp3.sampleRate, ch = mp3.channels;
+    int16_t *buf = malloc(sizeof(int16_t) * (size_t)(frames * ch + 2));
+    if (!buf) { drmp3_uninit(&mp3); return NULL; }
+    drmp3_read_pcm_frames_s16(&mp3, (drmp3_uint64)frames, buf);
+    drmp3_uninit(&mp3);
+    int16_t *out = convert_s16(buf, (long)frames, rate, ch, out_frames);
+    free(buf);
+    return out;
+}
+
+static int16_t *decode_with_drflac(const char *path, long *out_frames)
+{
+    drflac *flac = drflac_open_file(path, NULL);
+    if (!flac) return NULL;
+    drflac_uint64 frames = flac->totalPCMFrameCount;
+    int rate = (int)flac->sampleRate, ch = flac->channels;
+    int16_t *buf = malloc(sizeof(int16_t) * (size_t)(frames * ch + 2));
+    if (!buf) { drflac_close(flac); return NULL; }
+    drflac_read_pcm_frames_s16(flac, frames, buf);
+    drflac_close(flac);
+    int16_t *out = convert_s16(buf, (long)frames, rate, ch, out_frames);
+    free(buf);
+    return out;
+}
+
+static int16_t *decode_with_stbvorbis(const char *path, long *out_frames)
+{
+    int ch = 0, rate = 0;
+    short *data = NULL;
+    long total = stb_vorbis_decode_filename(path, &ch, &rate, &data);
+    if (total <= 0 || !data) return NULL;
+    int16_t *out = convert_s16(data, total / (ch > 0 ? ch : 1), rate, ch, out_frames);
+    free(data);
+    return out;
+}
+
 static uint8_t *read_entire_file(const char *path, long *out_size)
 {
     FILE *f = fopen(path, "rb");
@@ -132,6 +316,7 @@ static uint8_t *read_entire_file(const char *path, long *out_size)
     return buf;
 }
 
+#if !defined(PLATFORM_ANDROID)
 /* Escape a path for single-quoted shell use. */
 static char *shell_quote(const char *s)
 {
@@ -147,7 +332,9 @@ static char *shell_quote(const char *s)
     *w = 0;
     return q;
 }
+#endif
 
+#if !defined(PLATFORM_ANDROID)
 /* Decode non-WAV formats through ffmpeg, reading raw s16le stereo from its stdout. */
 static int16_t *decode_with_ffmpeg(const char *path, long *out_frames, char *err, int err_size)
 {
@@ -196,6 +383,8 @@ static int16_t *decode_with_ffmpeg(const char *path, long *out_frames, char *err
     *out_frames = (long)(len / 4);
     return (int16_t *)buf;
 }
+#endif
+
 
 SongData *audio_decode(const char *path, char *err, int err_size)
 {
@@ -210,10 +399,32 @@ SongData *audio_decode(const char *path, char *err, int err_size)
         free(raw);
     }
     if (!s->samples) {
+        how = "dr_mp3";
+        s->samples = decode_with_drmp3(path, &frames);
+    }
+    if (!s->samples) {
+        how = "dr_flac";
+        s->samples = decode_with_drflac(path, &frames);
+    }
+    if (!s->samples) {
+        how = "stb_vorbis";
+        s->samples = decode_with_stbvorbis(path, &frames);
+    }
+#if !defined(PLATFORM_ANDROID)
+    if (!s->samples) {
         how = "ffmpeg";
         s->samples = decode_with_ffmpeg(path, &frames, err, err_size);
     }
-    if (!s->samples) { free(s); return NULL; }
+#endif
+    if (!s->samples) {
+        free(s);
+#if defined(PLATFORM_ANDROID)
+        snprintf(err, err_size,
+                 "Formato no soportado en Android (m4a/aac necesita ffmpeg). "
+                 "Convierte la cancion a MP3, OGG, FLAC o WAV.");
+#endif
+        return NULL;
+    }
 
     /* normalizar a pico 0.95: pistas poco voluminosas quedan casi sin
      * notas (umbral de flujo espectral) y casi inaudibles */
