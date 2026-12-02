@@ -690,7 +690,7 @@ static void draw_options(App *app)
         Rectangle box = { d.x + 30, d.y + 86, d.width - 60, 46 };
         DrawRectangleRounded(box, 0.3f, 8, (Color){ 255, 255, 255, 14 });
         DrawRectangleRoundedLinesEx(box, 0.3f, 8, 1.6f, ACCENT_SOFT);
-        char shown[512];
+        char shown[514];
         snprintf(shown, sizeof(shown), "%s_", dir_buf);
         text_draw(shown, (int)box.x + 14, (int)box.y + 12, 19, TEXT_MAIN);
         if (dir_invalid)
@@ -821,7 +821,8 @@ static void draw_options(App *app)
     {
         const char *md = app->config.music_dir;
         size_t ml = strlen(md);
-        snprintf(vals[R_DIR], 96, "%s%s", ml > 88 ? "..." : "", md + (ml > 88 ? ml - 88 : 0));
+        if (ml > 92) snprintf(vals[R_DIR], 96, "...%.92s", md + ml - 92);
+        else snprintf(vals[R_DIR], 96, "%s", md);
     }
     snprintf(vals[R_MUSIC], 96, "%d%%", (int)(app->config.volume * 100));
     snprintf(vals[R_SFX], 96, "%d%%", (int)(app->config.sfx_volume * 100));
