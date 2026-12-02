@@ -61,7 +61,7 @@ for f in src/*.c; do
 done
 
 echo "== 4/7 libmusi.so =="
-$CC -shared -Wl,--wrap=fopen -o build/android/libmusi.so $OBJS \
+$CC -shared -Wl,--wrap=fopen -Wl,-u,ANativeActivity_onCreate -o build/android/libmusi.so $OBJS \
     "$RAYLIB_SRC/libraylib.a" -landroid -lEGL -lGLESv2 -lOpenSLES -llog -lm -latomic
 
 echo "== 5/7 recursos y APK base =="
