@@ -106,15 +106,22 @@ void config_load(Config *c)
     c->doubles = 0;
     c->holds = 0;
 #if defined(PLATFORM_ANDROID)
-    /* almacenamiento externo propio de la app: el usuario copia sus canciones
-     * ahi con el explorador de archivos, sin permisos de almacenamiento */
-    const char *ext = getenv("MUSI_MUSIC_DIR");
-    if (ext && *ext) {
-        snprintf(c->music_dir, sizeof(c->music_dir), "%s/music", ext);
-        mkdir(c->music_dir, 0755);
-    } else
+    /* por defecto: la carpeta Music del sistema (el permiso de audio se pide
+     * al arrancar); si no existe, el almacenamiento externo de la app */
+    struct stat ms;
+    if (stat("/storage/emulated/0/Music", &ms) == 0 && S_ISDIR(ms.st_mode)) {
+        snprintf(c->music_dir, sizeof(c->music_dir), "/storage/emulated/0/Music");
+    } else {
+        const char *ext = getenv("MUSI_MUSIC_DIR");
+        if (ext && *ext) {
+            snprintf(c->music_dir, sizeof(c->music_dir), "%s/music", ext);
+            mkdir(c->music_dir, 0755);
+        } else
+            snprintf(c->music_dir, sizeof(c->music_dir), "music");
+    }
+#else
+    snprintf(c->music_dir, sizeof(c->music_dir), "music");
 #endif
-        snprintf(c->music_dir, sizeof(c->music_dir), "music");
 
     char *dir = user_config_dir();
     if (!dir) return;

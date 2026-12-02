@@ -7,6 +7,11 @@
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
     <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
 
+    <!-- Android 13+: permiso granular de audio; 12-: el de lectura generico -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+                     android:maxSdkVersion="32"/>
+
     <application
         android:label="Musi"
         android:hasCode="false"

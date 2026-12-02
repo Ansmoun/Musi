@@ -13,11 +13,63 @@
 
 #if defined(PLATFORM_ANDROID)
 #include <android_native_app_glue.h>
+#include <jni.h>
 struct android_app *GetAndroidApp(void);
 
+/* pide el permiso de lectura de audio en runtime: sin el, Android 10+ con
+ * almacenamiento escalonado no deja leer la carpeta Music del sistema */
+static void android_request_audio_permission(void)
+{
+    struct android_app *aapp = GetAndroidApp();
+    if (!aapp || !aapp->activity) return;
+
+    JavaVM *vm = aapp->activity->vm;
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return;
+        attached = true;
+    }
+
+    const char *perm = "android.permission.READ_EXTERNAL_STORAGE";
+    jclass ver = (*env)->FindClass(env, "android/os/Build$VERSION");
+    if (ver) {
+        jfieldID fid = (*env)->GetStaticFieldID(env, ver, "SDK_INT", "I");
+        if (fid && (*env)->GetStaticIntField(env, ver, fid) >= 33)
+            perm = "android.permission.READ_MEDIA_AUDIO";
+    }
+
+    jobject activity = aapp->activity->clazz;
+    bool granted = false;
+    jclass ctx = (*env)->FindClass(env, "android/content/Context");
+    jmethodID chk = ctx ? (*env)->GetMethodID(env, ctx, "checkSelfPermission",
+                                              "(Ljava/lang/String;)I") : NULL;
+    if (chk && (*env)->CallIntMethod(env, activity, chk,
+                                     (*env)->NewStringUTF(env, perm)) == 0)
+        granted = true;
+
+    if (!granted) {
+        jclass act = (*env)->FindClass(env, "android/app/Activity");
+        jmethodID req = act ? (*env)->GetMethodID(env, act, "requestPermissions",
+                                                  "([Ljava/lang/String;I)V") : NULL;
+        if (req) {
+            jclass scls = (*env)->FindClass(env, "java/lang/String");
+            jobjectArray arr = (*env)->NewObjectArray(env, 1, scls,
+                                                      (*env)->NewStringUTF(env, perm));
+            (*env)->CallVoidMethod(env, activity, req, arr, 1);
+            diag_step("android: pedido permiso %s", perm);
+        } else {
+            diag_step("android: requestPermissions no disponible");
+        }
+    } else {
+        diag_step("android: permiso ya concedido: %s", perm);
+    }
+
+    if (attached) (*vm)->DetachCurrentThread(vm);
+}
+
 /* en Android no hay HOME/TMPDIR: derivarlos de la activity para que config,
- * cache y temporales caigan en el almacenamiento privado de la app; el
- * directorio de musica va en el externo (visible para el usuario) */
+ * cache y temporales caigan en el almacenamiento privado de la app */
 static void android_env_setup(void)
 {
     struct android_app *aapp = GetAndroidApp();
@@ -55,6 +107,7 @@ int main(int argc, char **argv)
     srand((unsigned)time(NULL));
 #if defined(PLATFORM_ANDROID)
     android_env_setup();
+    android_request_audio_permission();
 #endif
 
     /* MUSI_TONE=1: prueba aislada del motor de audio (tono 440 Hz, 3 s). */
