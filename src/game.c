@@ -389,8 +389,13 @@ GameStatus game_update(GameState *g)
     }
     if (g->audio_started) {
         audio_player_update(&g->player);
-        double t = audio_player_time(&g->player) + g->cfg.offset_ms / 1000.0;
-        if (t > g->song_time) g->song_time = t;
+        double target = audio_player_time(&g->player) + g->cfg.offset_ms / 1000.0;
+        /* reloj interpolado: avanza con el frame y corrige deriva suave
+         * hacia el cursor del stream (que llega en bloques de ~46 ms) */
+        g->song_time += dt;
+        double diff = target - g->song_time;
+        if (fabs(diff) > 0.25) g->song_time = target;
+        else g->song_time += diff * 0.15;
     }
 
     /* input */

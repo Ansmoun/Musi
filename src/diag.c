@@ -25,6 +25,7 @@ static double g_t0    = 0.0;
 static char   g_step[192] = "arranque";
 static volatile sig_atomic_t g_run = 0;
 static pthread_t g_thread;
+static int    g_enabled = 0; /* solo con MUSI_DEBUG=1; el juego normal es silencioso */
 
 static double now_s(void)
 {
@@ -49,6 +50,7 @@ static long status_kb(const char *field)
 
 static void emit(const char *fmt, ...)
 {
+    if (!g_enabled) return;
     char msg[512];
     va_list ap;
     va_start(ap, fmt);
@@ -109,6 +111,14 @@ static void crash_handler(int sig)
 void diag_init(void)
 {
     g_t0 = now_s();
+    g_enabled = getenv("MUSI_DEBUG") != NULL;
+    if (!g_enabled) {
+        signal(SIGABRT, crash_handler);
+        signal(SIGSEGV, crash_handler);
+        signal(SIGBUS,  crash_handler);
+        signal(SIGFPE,  crash_handler);
+        return;
+    }
 
     const char *base = getenv("XDG_CACHE_HOME");
     if (!base || !*base) {
@@ -162,6 +172,7 @@ void diag_step(const char *fmt, ...)
 
 void diag_shutdown(void)
 {
+    if (!g_enabled) return;
     g_run = 0;
     pthread_join(g_thread, NULL);
     emit("fin");

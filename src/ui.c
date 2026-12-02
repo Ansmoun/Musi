@@ -565,6 +565,7 @@ static void draw_browser(App *app)
         }
 
         const BestScore *best = scores_find(app->songs[app->song_sel], app->config.difficulty, lanes);
+        int plays = scores_plays_total(app->songs[app->song_sel]);
         DrawLine(ix, (int)(info.y + 140), (int)(info.x + info.width - 22), (int)(info.y + 140),
                  PANEL_BORDER);
         text_draw("MEJOR MARCA", ix, (int)info.y + 156, 15, ACCENT2);
@@ -576,6 +577,10 @@ static void draw_browser(App *app)
             text_draw(line, ix, (int)info.y + 222, 15, TEXT_SUB);
         } else {
             text_draw("Aun sin jugar", ix, (int)info.y + 190, 16, TEXT_SUB);
+        }
+        if (plays > 0) {
+            snprintf(line, sizeof(line), "Jugadas: %d", plays);
+            text_draw(line, ix, (int)info.y + 246, 15, TEXT_SUB);
         }
     } else {
         text_draw("Selecciona una cancion", (int)info.x + 22, (int)info.y + 60, 16, TEXT_SUB);

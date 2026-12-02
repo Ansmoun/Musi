@@ -199,29 +199,40 @@ void scores_init(void)
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[2048];
+    int fields = 4; /* formato v1: score|acc|combo|rank */
     while (fgets(line, sizeof(line), f)) {
         char *nl = strchr(line, '\n'); if (nl) *nl = 0;
-        /* la clave puede contener '|'; los 4 ultimos campos son
-         * score|accuracy|combo|rank, asi que se parsean desde el final */
-        char *f_rank = strrchr(line, '|'); if (!f_rank) continue;
-        char *f_combo = NULL, *f_acc = NULL, *f_score = NULL;
-        *f_rank = 0;
-        f_combo = strrchr(line, '|'); if (!f_combo) { *f_rank = '|'; continue; }
-        *f_combo = 0;
-        f_acc = strrchr(line, '|'); if (!f_acc) { *f_combo = '|'; *f_rank = '|'; continue; }
-        *f_acc = 0;
-        f_score = strrchr(line, '|'); if (!f_score || f_score == line) { *f_acc = '|'; *f_combo = '|'; *f_rank = '|'; continue; }
-        *f_score = 0;
+        if (!strcmp(line, "#v2")) { fields = 5; continue; }
+        /* la clave puede contener '|'; se parsean los ultimos campos desde
+         * el final; el resto es la clave */
+        char *ends[5] = { 0 };
+        int nf = 0;
+        char *p = NULL;
+        while (nf < fields && (p = strrchr(line, '|')) != NULL) {
+            ends[nf++] = p;
+            *p = 0;
+        }
+        if (nf < fields) continue;
+        const char *key = line;
+        int idx = nf;
+        /* ends[0] es el campo mas a la derecha */
+        const char *f_score = ends[idx - 1] + 1;
+        const char *f_acc   = idx >= 2 ? ends[idx - 2] + 1 : "0";
+        const char *f_combo = idx >= 3 ? ends[idx - 3] + 1 : "0";
+        const char *f_rank  = idx >= 4 ? ends[idx - 4] + 1 : "5";
+        const char *f_plays = idx >= 5 ? ends[idx - 5] + 1 : "1";
         if (g_score_count == g_score_cap) {
             g_score_cap = g_score_cap ? g_score_cap * 2 : 64;
             g_scores = realloc(g_scores, sizeof(BestScore) * g_score_cap);
         }
         BestScore *b = &g_scores[g_score_count++];
-        snprintf(b->key, sizeof(b->key), "%s", line);
-        b->score = atoi(f_score + 1);
-        b->accuracy = (float)atof(f_acc + 1);
-        b->max_combo = atoi(f_combo + 1);
-        b->rank = atoi(f_rank + 1);
+        snprintf(b->key, sizeof(b->key), "%.*s", (int)(sizeof(b->key) - 1), key);
+        b->score = atoi(f_score);
+        b->accuracy = (float)atof(f_acc);
+        b->max_combo = atoi(f_combo);
+        b->rank = atoi(f_rank);
+        b->plays = atoi(f_plays);
+        if (b->plays < 1) b->plays = 1;
     }
     fclose(f);
 }
@@ -247,11 +258,13 @@ void scores_record(const char *path, Difficulty d, int lanes, int score, float a
 {
     BestScore *b = (BestScore *)scores_find(path, d, lanes);
     if (b) {
-        if (score <= b->score) return;
-        b->score = score;
-        b->accuracy = acc;
-        b->max_combo = max_combo;
-        b->rank = rank;
+        b->plays++;
+        if (score > b->score) {
+            b->score = score;
+            b->accuracy = acc;
+            b->max_combo = max_combo;
+            b->rank = rank;
+        }
     } else {
         if (g_score_count == g_score_cap) {
             g_score_cap = g_score_cap ? g_score_cap * 2 : 64;
@@ -263,6 +276,7 @@ void scores_record(const char *path, Difficulty d, int lanes, int score, float a
         b->accuracy = acc;
         b->max_combo = max_combo;
         b->rank = rank;
+        b->plays = 1;
     }
     char *dir = user_data_dir();
     if (!dir) return;
@@ -271,10 +285,23 @@ void scores_record(const char *path, Difficulty d, int lanes, int score, float a
     free(dir);
     FILE *f = fopen(fpath, "w");
     if (!f) return;
+    fprintf(f, "#v2\n");
     for (int i = 0; i < g_score_count; i++)
-        fprintf(f, "%s|%d|%g|%d|%d\n", g_scores[i].key, g_scores[i].score,
-                g_scores[i].accuracy, g_scores[i].max_combo, g_scores[i].rank);
+        fprintf(f, "%s|%d|%g|%d|%d|%d\n", g_scores[i].key, g_scores[i].score,
+                g_scores[i].accuracy, g_scores[i].max_combo, g_scores[i].rank,
+                g_scores[i].plays);
     fclose(f);
+}
+
+int scores_plays_total(const char *path)
+{
+    char prefix[1024];
+    snprintf(prefix, sizeof(prefix), "%s|", path);
+    size_t plen = strlen(prefix);
+    int total = 0;
+    for (int i = 0; i < g_score_count; i++)
+        if (!strncmp(g_scores[i].key, prefix, plen)) total += g_scores[i].plays;
+    return total;
 }
 
 /* ------------------------------ songs ------------------------------ */

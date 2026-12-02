@@ -22,6 +22,7 @@ typedef struct {
     float accuracy;
     int   max_combo;
     int   rank;           /* 0=SS 1=S 2=A 3=B 4=C 5=D */
+    int   plays;          /* partidas jugadas en esta variante */
 } BestScore;
 
 void config_load(Config *c);
@@ -42,6 +43,7 @@ int   key_mode_lanes(int mode);
 const char *key_mode_name(int mode);
 const char *key_mode_keys(int mode);
 const BestScore *scores_find(const char *path, Difficulty d, int lanes);
+int   scores_plays_total(const char *path);
 void scores_record(const char *path, Difficulty d, int lanes, int score, float acc,
                    int max_combo, int rank);
 
