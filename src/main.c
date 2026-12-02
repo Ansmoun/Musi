@@ -13,7 +13,54 @@
 
 #if defined(PLATFORM_ANDROID)
 #include <android_native_app_glue.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <unistd.h>
 struct android_app *GetAndroidApp(void);
+
+/* registro de crash nativo: al recibir una señal fatal se anexa la señal y
+ * su direccion al log; MainActivity lo publica en Descargas al proximo
+ * arranque junto al log de pasos, para depurar sin adb */
+static char g_crash_log[512] = { 0 };
+
+static void crash_handler(int sig, siginfo_t *info, void *ucontext)
+{
+    (void)ucontext;
+    if (g_crash_log[0]) {
+        int fd = open(g_crash_log, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            char head[160];
+            int n = snprintf(head, sizeof(head),
+                             "[nativo] senal %d en addr=%p\n", sig,
+                             info ? info->si_addr : NULL);
+            (void)!write(fd, head, (size_t)n);
+            close(fd);
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void install_crash_handlers(void)
+{
+    const char *ext = getenv("MUSI_MUSIC_DIR");
+    if (ext && *ext)
+        snprintf(g_crash_log, sizeof(g_crash_log), "%s/musi-crash.log", ext);
+    else {
+        const char *home = getenv("HOME");
+        if (home && *home)
+            snprintf(g_crash_log, sizeof(g_crash_log), "%s/musi-crash.log", home);
+        else return;
+    }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = crash_handler;
+    sa.sa_flags = SA_SIGINFO;
+    const int sigs[] = { SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE };
+    for (unsigned i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+        sigaction(sigs[i], &sa, NULL);
+    diag_step("android: crash log en %s", g_crash_log);
+}
 
 /* en Android no hay HOME/TMPDIR: derivarlos de la activity para que config,
  * cache y temporales caigan en el almacenamiento privado de la app */
@@ -54,6 +101,7 @@ int main(int argc, char **argv)
     srand((unsigned)time(NULL));
 #if defined(PLATFORM_ANDROID)
     android_env_setup();
+    install_crash_handlers();
 #endif
 
     /* MUSI_TONE=1: prueba aislada del motor de audio (tono 440 Hz, 3 s). */

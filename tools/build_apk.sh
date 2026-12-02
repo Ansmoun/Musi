@@ -37,6 +37,7 @@ mkdir -p build/android
 
 echo "== 2/7 classes.dex (activity de permisos) =="
 JAVA_SRC=android/java/com/ansmoun/musi/MainActivity.java
+rm -rf build/apk_classes
 mkdir -p build/apk_classes
 if command -v javac >/dev/null 2>&1; then
     javac -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
@@ -47,8 +48,8 @@ else
     java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
          -d build/apk_classes "$JAVA_SRC" -nowarn
 fi
-"$BT/d8" --min-api $API --output build/apk_classes \
-    "$(find build/apk_classes -name '*.class')"
+CLASSFILES=$(find build/apk_classes -name '*.class')
+"$BT/d8" --min-api $API --output build/apk_classes $CLASSFILES
 
 echo "== 3/7 objetos de musi =="
 OBJS=""

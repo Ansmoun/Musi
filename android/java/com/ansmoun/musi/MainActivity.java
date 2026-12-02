@@ -1,23 +1,158 @@
 package com.ansmoun.musi;
 
 import android.app.NativeActivity;
+import android.content.ContentValues;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /* NativeActivity sin codigo Java no puede pedir permisos en runtime:
  * requestPermissions debe correr en el hilo de UI, y android_main (native
- * app glue) vive en otro hilo. Esta actividad solo pide el permiso de audio
- * y delega todo lo demas en NativeActivity. */
+ * app glue) vive en otro hilo. Esta actividad pide el permiso de audio,
+ * recoge los crash logs y delega todo lo demas en NativeActivity. */
 public class MainActivity extends NativeActivity {
+    private static final String TAG = "musi";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread t, Throwable e) {
+                dumpJavaCrash(t, e);
+                if (prev != null) prev.uncaughtException(t, e);
+            }
+        });
+
+        publishPendingNativeCrash();
         super.onCreate(savedInstanceState);
+        Log.i(TAG, "onCreate ok (sdk=" + Build.VERSION.SDK_INT + ")");
 
         String perm = Build.VERSION.SDK_INT >= 33
             ? "android.permission.READ_MEDIA_AUDIO"
             : "android.permission.READ_EXTERNAL_STORAGE";
         try {
             requestPermissions(new String[]{ perm }, 1);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /* el binario nativo escribe aqui (externalDataPath == getExternalFilesDir)
+     * al recibir SIGSEGV/SIGABRT/etc; se publica en Descargas en el siguiente
+     * arranque y se archiva para no duplicar */
+    private void publishPendingNativeCrash() {
+        try {
+            File f = new File(getExternalFilesDir(null), "musi-crash.log");
+            if (!f.exists() || f.length() == 0) return;
+            byte[] data = new byte[(int) f.length()];
+            FileInputStream in = new FileInputStream(f);
+            int n = in.read(data);
+            in.close();
+            if (n <= 0) return;
+            String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                    .format(new Date());
+            writeToDownloads("musi-crash-" + ts + ".log",
+                    "==== crash nativo de la ejecucion anterior ====\n"
+                    + new String(data) + "\n==== fin crash nativo ====\n");
+            f.renameTo(new File(getExternalFilesDir(null), "musi-crash.log.old"));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void dumpJavaCrash(Thread t, Throwable e) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                    .format(new Date());
+            sb.append("==== CRASH JAVA ").append(ts).append(" ====\n");
+            sb.append("sdk=").append(Build.VERSION.SDK_INT)
+              .append(" hilo=").append(t.getName()).append("\n");
+            appendNativeLog(sb);
+            sb.append("excepcion: ").append(e.toString()).append("\n");
+            for (StackTraceElement el : e.getStackTrace())
+                sb.append("    at ").append(el).append("\n");
+            if (e.getCause() != null)
+                sb.append("causa: ").append(e.getCause().toString()).append("\n");
+            String text = sb.toString();
+            Log.e(TAG, text);
+            writeToDownloads("musi-crash-" + ts + ".log", text);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void appendNativeLog(StringBuilder sb) {
+        File f = new File(getExternalFilesDir(null), "musi-crash.log");
+        if (!f.exists()) f = new File(getFilesDir(), "musi-crash.log");
+        if (!f.exists()) {
+            sb.append("(sin log nativo)\n");
+        } else {
+            try {
+                FileInputStream in = new FileInputStream(f);
+                byte[] data = new byte[(int) f.length()];
+                int n = in.read(data);
+                in.close();
+                if (n > 0) sb.append(new String(data)).append("\n");
+            } catch (Exception ignored) {
+            }
+        }
+
+        /* log de pasos del ultimo arranque: dice hasta donde llego el juego */
+        File cache = new File(getFilesDir(), ".cache/musi");
+        File[] logs = cache.listFiles();
+        if (logs != null) {
+            java.util.Arrays.sort(logs, new java.util.Comparator<File>() {
+                public int compare(File a, File b) {
+                    return Long.compare(b.lastModified(), a.lastModified());
+                }
+            });
+            int limit = Math.min(2, logs.length);
+            for (int i = 0; i < limit; i++) {
+                if (!logs[i].getName().startsWith("startup-")) continue;
+                try {
+                    FileInputStream in = new FileInputStream(logs[i]);
+                    byte[] data = new byte[(int) logs[i].length()];
+                    int n = in.read(data);
+                    in.close();
+                    if (n > 0) {
+                        sb.append("---- ").append(logs[i].getName()).append(" ----\n");
+                        sb.append(new String(data)).append("\n");
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /* Android 10+: escritura en Descargas via MediaStore, sin permisos;
+     * en versiones anteriores, ruta directa (permiso ya pedido) */
+    private void writeToDownloads(String name, String text) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                cv.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                Uri uri = getContentResolver().insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) {
+                    OutputStream os = getContentResolver().openOutputStream(uri);
+                    os.write(text.getBytes("UTF-8"));
+                    os.close();
+                }
+            } else {
+                File dir = new File("/storage/emulated/0/Download");
+                OutputStream os = new java.io.FileOutputStream(new File(dir, name), true);
+                os.write(text.getBytes("UTF-8"));
+                os.close();
+            }
         } catch (Exception ignored) {
         }
     }
