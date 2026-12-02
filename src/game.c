@@ -133,17 +133,14 @@ static Rectangle highway_rect(void)
     float w = (float)GetScreenWidth();
     float h = (float)GetScreenHeight();
     float road_w = w < 700.0f ? w * 0.92f : 560.0f;
-    float top = 64.0f;
-    float bottom = h - 40.0f;
-    return (Rectangle){ (w - road_w) / 2.0f, top, road_w, bottom - top };
+    return (Rectangle){ (w - road_w) / 2.0f, 0.0f, road_w, h };
 }
 
 static float lane_width(int lanes) { return highway_rect().width / (float)lanes; }
 
 static float receptor_y(void)
 {
-    Rectangle r = highway_rect();
-    return r.y + r.height - 34.0f;
+    return (float)GetScreenHeight() - 96.0f;
 }
 
 static float lane_center_x(int lane, int lanes)
@@ -271,11 +268,9 @@ static void check_misses(GameState *g)
     while (g->next_note < g->chart->count) {
         int i = g->next_note;
         const ChartNote *n = &g->chart->notes[i];
-        if (n->time - t > MISS_AFTER) break;
-        if (!g->note_judged[i]) {
-            /* window passed unhit: mark the nearest still-pending note as miss */
+        if (n->time > t - MISS_AFTER) break;
+        if (!g->note_judged[i])
             apply_judgment(g, i, JUDG_MISS);
-        }
         g->next_note++;
     }
 }
@@ -448,12 +443,14 @@ static void draw_background(const GameState *g)
 static void draw_highway(int lanes)
 {
     Rectangle r = highway_rect();
+    float ry = receptor_y();
     DrawRectangleRec(r, (Color){ 10, 9, 16, 150 });
-    DrawRectangleLinesEx(r, 2.0f, (Color){ 130, 120, 200, 60 });
     for (int l = 1; l < lanes; l++)
         DrawLineEx((Vector2){ r.x + lane_width(lanes) * l, r.y },
                    (Vector2){ r.x + lane_width(lanes) * l, r.y + r.height }, 1.0f,
                    (Color){ 130, 120, 200, 35 });
+    DrawLineEx((Vector2){ r.x, ry }, (Vector2){ r.x + r.width, ry }, 2.0f,
+               (Color){ 150, 110, 255, 90 });
 }
 
 static void draw_receptors(const GameState *g)

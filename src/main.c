@@ -109,7 +109,13 @@ int main(int argc, char **argv)
     /* MUSI_SHOT=/ruta.png: captura el frame a los 2s (diagnostico visual). */
     const char *shot = getenv("MUSI_SHOT");
     bool shot_done = !shot;
-    double shot_at = GetTime() + 2.0;
+    double shot_delay = 2.0;
+    const char *sd = getenv("MUSI_SHOT_DELAY");
+    if (sd) {
+        double v = atof(sd);
+        if (v > 0) shot_delay = v;
+    }
+    double shot_at = GetTime() + shot_delay;
 
     while (!WindowShouldClose() && app.screen != SCR_QUIT) {
         BeginDrawing();

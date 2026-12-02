@@ -1,2 +1,4 @@
 build/
 *.o
+s_game*.png
+g_new*.png
