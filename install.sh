@@ -34,14 +34,16 @@ fi
 
 say "Buscando la ultima version del codigo"
 git -C "$APP_DIR" fetch origin
+cur_branch=$(git -C "$APP_DIR" branch --show-current)
 default_branch=$(git -C "$APP_DIR" ls-remote --symref origin HEAD \
     | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2; exit }')
 [ -n "$default_branch" ] || die "no se pudo determinar la rama principal del remoto"
-if [ "$(git -C "$APP_DIR" branch --show-current)" != "$default_branch" ]; then
-    git -C "$APP_DIR" checkout "$default_branch"
+git -C "$APP_DIR" pull --ff-only \
+    || die "tu copia local tiene cambios que impiden actualizar; resuelvelos y vuelve a ejecutar"
+if [ -n "$cur_branch" ] && [ "$cur_branch" != "$default_branch" ]; then
+    printf 'AVISO: estas en la rama %s; el codigo mas reciente esta en %s\n' \
+        "$cur_branch" "$default_branch"
 fi
-git -C "$APP_DIR" merge --ff-only "origin/$default_branch" \
-    || die "tu copia local tiene cambios que impiden actualizar a origin/$default_branch; resuelvelos y vuelve a ejecutar"
 say "Codigo actualizado: $(git -C "$APP_DIR" log --oneline -1)"
 cd "$APP_DIR"
 
