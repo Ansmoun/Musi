@@ -19,7 +19,17 @@ API=24
 ARCH=arm64
 BT="${ANDROID_BT:-$(ls -d "$ANDROID_SDK"/build-tools/* 2>/dev/null | sort | tail -1)}"
 PLATFORM_JAR="${ANDROID_JAR:-$(ls "$ANDROID_SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)}"
+if [ ! -d "$RAYLIB_SRC" ]; then
+    echo "== clonando raylib 6.2 en $(dirname "$RAYLIB_SRC") (para Android) =="
+    git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git "$(dirname "$RAYLIB_SRC")"
+fi
 RAYLIB_SRC="$(cd "$RAYLIB_SRC" && pwd)"
+case "$RAYLIB_SRC" in
+    "$HOME"/Descargas/raylib*)
+        echo "AVISO: se hara make clean en $RAYLIB_SRC (rompe tu build de escritorio)."
+        echo "       Mejor deja que este script use ./raylib del repo."
+        ;;
+esac
 echo "build-tools: $BT"
 echo "android.jar: $PLATFORM_JAR"
 
