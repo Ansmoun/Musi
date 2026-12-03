@@ -56,6 +56,14 @@ Variables de entorno para depurar sin tocar codigo:
 
 ## Compilar
 
+También hay un instalador de un solo paso: descarga la última versión del
+código, compila (raylib incluida si falta), pregunta si quieres instalar el
+APK en un dispositivo Android conectado por adb y arranca el juego:
+
+```bash
+sh install.sh
+```
+
 ```bash
 make            # binario en build/musi
 make test       # tests de análisis, decodificación y persistencia
