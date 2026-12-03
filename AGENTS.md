@@ -25,15 +25,18 @@ estuvieran en otra parte, anadir ademas
 
 ## Instalador de un paso
 
-`sh install.sh` trae la ultima version del codigo, compila (usa la raylib del
-sistema si hay; si no, compila una en `./raylib`), pregunta si instalar el APK
-en un dispositivo Android por adb y arranca el juego. Es la via preferida
-cuando solo se quiere jugar; para desarrollar, usar el `make` de arriba que
-apunta a la raylib 6 del usuario.
+`sh install.sh` (tambien vale `sh tools/install.sh`) trae la ultima version del
+codigo, compila, pregunta si instalar el APK en un dispositivo Android por adb
+y arranca el juego. Orden de raylib: sistema (pkg-config) ->
+`~/Descargas/raylib/build/raylib/libraylib.so|a` -> compila una en `./raylib`.
+Es la via preferida cuando solo se quiere jugar; para desarrollar, usar el
+`make` de arriba que apunta a la raylib 6 del usuario.
 
 ## Android
 
 - APK precompilado en la raiz: `musi-android-debug.apk`.
 - Instalar en dispositivo conectado: `adb install -r musi-android-debug.apk`.
-- Regenerar el APK: `sh tools/build_apk.sh` (requiere `ANDROID_NDK`,
-  `ANDROID_SDK` y `RAYLIB_SRC`).
+- Regenerar el APK: `sh tools/build_apk.sh` (requiere `ANDROID_NDK` y
+  `ANDROID_SDK`; si falta `RAYLIB_SRC`, clona raylib 6.2 en `./raylib`).
+  OJO: el build de Android hace `make clean` en la raylib que use; NO apuntar
+  `RAYLIB_SRC` a `~/Descargas/raylib` o se rompe la build de escritorio.

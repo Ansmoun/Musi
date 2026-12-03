@@ -56,10 +56,19 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
 fi
 
 RAYLIB_FLAGS=""
+RAYLIB_USER="$HOME/Descargas/raylib"
+RAYLIB_USER_LIB=""
+for f in libraylib.so libraylib.a; do
+    [ -f "$RAYLIB_USER/build/raylib/$f" ] && RAYLIB_USER_LIB="$RAYLIB_USER/build/raylib/$f" && break
+done
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists raylib; then
     say "raylib del sistema: $(pkg-config --modversion raylib)"
+elif [ -n "$RAYLIB_USER_LIB" ]; then
+    say "Usando la raylib 6 del usuario en $RAYLIB_USER"
+    RAYLIB_FLAGS="RAYLIB_LIB_PATH=$RAYLIB_USER_LIB"
+    [ -d "$RAYLIB_USER/src" ] && RAYLIB_FLAGS="RAYLIB_INCLUDE=$RAYLIB_USER/src $RAYLIB_FLAGS"
 else
-    say "raylib no esta instalada; compilando raylib $RAYLIB_TAG en ./raylib"
+    say "raylib no encontrada ni en el sistema ni en ~/Descargas/raylib; compilando raylib $RAYLIB_TAG en ./raylib"
     if [ ! -d raylib/.git ]; then
         git clone --depth 1 --branch "$RAYLIB_TAG" https://github.com/raysan5/raylib.git raylib
     fi
@@ -70,7 +79,7 @@ fi
 
 # --- 3. APK por adb (opcional, antes de correr) ---------------------------
 printf '¿Instalar el APK (%s) en un dispositivo Android conectado por adb? [s/N] ' "$APK"
-read -r respuesta
+read -r respuesta || respuesta=""
 case "$respuesta" in
     s|S|si|SI|Si|y|Y|yes|YES)
         command -v adb >/dev/null 2>&1 \
