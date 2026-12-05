@@ -163,6 +163,10 @@ static float lane_width(int lanes) { return highway_rect().width / (float)lanes;
 
 static float receptor_y(void)
 {
+    /* pantalla vertical (Android): receptores al 78% de la altura; el hueco
+     * inferior queda para los pulgares, que antes tapaban la linea de acierto
+     * pegada al borde */
+    if ((float)ui_h() > (float)ui_w()) return (float)ui_h() * 0.78f;
     return (float)ui_h() - 96.0f;
 }
 
