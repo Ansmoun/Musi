@@ -423,6 +423,10 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
         return NULL;
     }
 
+    /* pedir s16 explicito: algunos decodificadores (Codec2) salen en float
+     * por defecto; los que no soportan la clave la ignoran */
+    AMediaFormat_setInt32(fmt, "pcm-encoding", 2);
+
     AMediaCodec *codec = create_codec(mime, fmt, err, err_size);
     if (!codec) {
         AMediaFormat_delete(fmt);
@@ -440,6 +444,10 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
     size_t used = 0;
     bool eos_in = false, eos_out = false, failed = false;
     int idle = 0;
+    /* trazabilidad del fallo: el error de pantalla lo detalla todo */
+    long n_in = 0, n_out = 0;
+    int n_fmt = 0;
+    const char *why = "sin salida";
 
     while (!eos_out && !failed) {
         if (!eos_in) {
@@ -456,6 +464,7 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
                     AMediaCodec_queueInputBuffer(codec, (size_t)idx, 0, (size_t)got,
                                                  AMediaExtractor_getSampleTime(ex), 0);
                     AMediaExtractor_advance(ex);
+                    n_in++;
                 }
                 idle = 0;
             }
@@ -482,6 +491,7 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
                     else acc = na;
                 }
                 if (!failed) {
+                    n_out++;
                     if (pcm_enc == 4) {
                         const float *f = (const float *)(ob + info.offset);
                         size_t nf = (size_t)info.size / 4;
@@ -502,6 +512,7 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
             if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) eos_out = true;
             idle = 0;
         } else if (oidx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            n_fmt++;
             AMediaFormat *of = AMediaCodec_getOutputFormat(codec);
             if (of) {
                 AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &src_ch);
@@ -513,9 +524,13 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
             diag_step("mediacodec: salida %d Hz x %d ch (enc=%d)", src_rate, src_ch, pcm_enc);
         } else if (++idle > 5000) {
             diag_step("mediacodec: tiempo de espera agotado sin datos");
+            why = "tiempo de espera agotado sin salida";
             failed = true;
         }
     }
+
+    if (!failed && eos_out && used == 0)
+        why = "el decodificador termino sin entregar audio";
 
     AMediaCodec_stop(codec);
     AMediaCodec_delete(codec);
@@ -525,7 +540,10 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
     if (failed || used == 0) {
         free(acc);
         if (err[0] == 0)
-            snprintf(err, err_size, "El decodificador del sistema fallo con este archivo");
+            snprintf(err, err_size,
+                     "Fallo el decodificador del sistema (%s): %ld muestras leidas "
+                     "del archivo, %ld bloques de salida, %d cambios de formato - %s",
+                     mime, n_in, n_out, n_fmt, why);
         return NULL;
     }
 
