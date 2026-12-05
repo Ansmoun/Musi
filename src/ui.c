@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 /* ------------------------------ design tokens ------------------------------ */
 static const Color BG_COL       = { 15, 14, 23, 255 };
@@ -512,6 +513,12 @@ void app_set_music_dir(App *app, const char *dir)
 
 void app_shutdown(App *app)
 {
+    if (app->analyze_job) {
+        pthread_join(app->analyze_thread, NULL);
+        free(app->analyze_job);
+        app->analyze_job = NULL;
+        app->analyze_running = false;
+    }
     cover_unload(app);
     if (app->game) { game_free(app->game); app->game = NULL; }
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
@@ -1618,48 +1625,115 @@ static void draw_options(App *app)
 
 /* ------------------------------ analyze ------------------------------ */
 
-static void analyze_do(App *app)
+/* Decodificar + analizar puede tardar segundos: se hace en un hilo de fondo
+ * para que el frame siga vivo (animacion, musica del menu) en vez de
+ * congelar el juego un bloque entero. Solo se toca raylib desde el hilo
+ * principal; el worker usa stdio/analysis puros. */
+typedef struct {
+    char      song[1024];
+    int       difficulty, lanes;
+    bool      doubles, holds;
+
+    Chart    *chart;      /* resultado (cache o analisis) */
+    SongData *song_data;  /* audio decodificado */
+    char      err[512];
+    atomic_bool done;
+} AnalyzeJob;
+
+static void *analyze_worker(void *arg)
+{
+    AnalyzeJob *j = arg;
+    j->chart = NULL;
+    j->song_data = NULL;
+    j->err[0] = 0;
+
+    char *cache = chart_cache_path(j->song, j->difficulty, j->lanes,
+                                   j->doubles, j->holds);
+    if (cache && access(cache, R_OK) == 0) {
+        j->chart = chart_load(cache);
+        diag_step("chart desde cache: %d notas, bpm %.0f",
+                  j->chart ? j->chart->count : -1,
+                  j->chart ? j->chart->bpm : 0.0f);
+    }
+    j->song_data = audio_decode(j->song, j->err, sizeof(j->err));
+    if (!j->song_data) {
+        if (j->chart) { chart_free(j->chart); j->chart = NULL; }
+        free(cache);
+        atomic_store(&j->done, true);
+        return NULL;
+    }
+    if (!j->chart) {
+        float *mono = song_data_mono_float(j->song_data);
+        j->chart = mono ? analysis_generate(mono, j->song_data->sample_rate,
+                                            j->song_data->frame_count,
+                                            j->difficulty, j->lanes,
+                                            j->doubles, j->holds)
+                        : NULL;
+        free(mono);
+        if (!j->chart) {
+            diag_step("analisis: 0 notas");
+            snprintf(j->err, sizeof(j->err),
+                     "No se detectaron notas en esta cancion");
+            free(cache);
+            atomic_store(&j->done, true);
+            return NULL;
+        }
+        diag_step("analisis: %d notas, bpm %.0f, duracion %.1fs",
+                  j->chart->count, j->chart->bpm, j->chart->duration);
+        if (cache) chart_save(j->chart, cache);
+    }
+    free(cache);
+    atomic_store(&j->done, true);
+    return NULL;
+}
+
+static void analyze_collect(App *app);
+
+static void analyze_launch(App *app)
 {
     if (app->game) { game_free(app->game); app->game = NULL; }
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
     if (app->song_data) { song_data_free(app->song_data); app->song_data = NULL; }
+    app->analyze_err[0] = 0;
 
-    int lanes = key_mode_lanes(app->config.key_mode);
-    char *cache = chart_cache_path(app->current_song, app->config.difficulty, lanes,
-                                   app->config.doubles, app->config.holds);
-    if (cache && FileExists(cache)) {
-        app->chart = chart_load(cache);
-        diag_step("chart desde cache: %d notas, bpm %.0f",
-                  app->chart ? app->chart->count : -1,
-                  app->chart ? app->chart->bpm : 0.0f);
+    AnalyzeJob *j = calloc(1, sizeof(AnalyzeJob));
+    if (!j) {
+        snprintf(app->analyze_err, sizeof(app->analyze_err), "Sin memoria");
+        app->screen = SCR_ERROR;
+        return;
     }
-    if (!app->chart) {
-        app->song_data = audio_decode(app->current_song, app->analyze_err, sizeof(app->analyze_err));
-        if (!app->song_data) { free(cache); app->screen = SCR_ERROR; return; }
-        float *mono = song_data_mono_float(app->song_data);
-        app->chart = mono ? analysis_generate(mono, app->song_data->sample_rate,
-                                              app->song_data->frame_count,
-                                              app->config.difficulty, lanes,
-                                              app->config.doubles, app->config.holds)
-                          : NULL;
-        free(mono);
-        if (app->chart)
-            diag_step("analisis: %d notas, bpm %.0f, duracion %.1fs",
-                      app->chart->count, app->chart->bpm, app->chart->duration);
-        if (!app->chart) {
-            diag_step("analisis: 0 notas");
-            snprintf(app->analyze_err, sizeof(app->analyze_err),
-                     "No se detectaron notas en esta cancion");
-            free(cache);
-            app->screen = SCR_ERROR;
-            return;
-        }
-        if (cache) chart_save(app->chart, cache);
-    } else {
-        app->song_data = audio_decode(app->current_song, app->analyze_err, sizeof(app->analyze_err));
-        if (!app->song_data) { free(cache); app->screen = SCR_ERROR; return; }
+    snprintf(j->song, sizeof(j->song), "%s", app->current_song);
+    j->difficulty = app->config.difficulty;
+    j->lanes = key_mode_lanes(app->config.key_mode);
+    j->doubles = app->config.doubles;
+    j->holds = app->config.holds;
+    atomic_init(&j->done, false);
+    app->analyze_job = j;
+    app->analyze_running = true;
+    if (pthread_create(&app->analyze_thread, NULL, analyze_worker, j) != 0) {
+        app->analyze_running = false;
+        app->analyze_thread = (pthread_t)0;
+        analyze_worker(j);   /* sin hilos: bloquea, pero funciona */
+        analyze_collect(app);
     }
-    free(cache);
+}
+
+static void analyze_collect(App *app)
+{
+    AnalyzeJob *j = app->analyze_job;
+    app->analyze_job = NULL;
+    app->analyze_running = false;
+    app->analyze_thread = (pthread_t)0;
+
+    app->chart = j->chart;
+    app->song_data = j->song_data;
+    snprintf(app->analyze_err, sizeof(app->analyze_err), "%s", j->err);
+    free(j);
+    if (!app->song_data || !app->chart) {
+        app->screen = SCR_ERROR;
+        return;
+    }
+
     char cover_path[720];
     cover_path[0] = 0;
     {
@@ -1693,9 +1767,14 @@ static void draw_analyze(App *app)
 
     if (!app->analyze_started) {
         app->analyze_started = true;
+        analyze_launch(app);
         return;
     }
-    analyze_do(app);
+    if (!app->analyze_running) return;
+    AnalyzeJob *j = app->analyze_job;
+    if (!j || !atomic_load(&j->done)) return;
+    pthread_join(app->analyze_thread, NULL);
+    analyze_collect(app);
 }
 
 /* ------------------------------ results ------------------------------ */

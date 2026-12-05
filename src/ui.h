@@ -2,6 +2,8 @@
 #ifndef MUSI_UI_H
 #define MUSI_UI_H
 
+#include <pthread.h>
+
 #include "analysis.h"
 #include "audio.h"
 #include "game.h"
@@ -40,6 +42,11 @@ typedef struct {
 
     bool      analyze_started;
     char      analyze_err[512];
+
+    /* analisis en hilo de fondo: el frame sigue vivo (animacion, musica) */
+    bool      analyze_running;
+    pthread_t analyze_thread;
+    void     *analyze_job;     /* AnalyzeJob* (opaco aqui) */
 
     GameResult result;
     bool       new_best;
