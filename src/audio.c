@@ -344,10 +344,45 @@ static char *shell_quote(const char *s)
 #include <fcntl.h>
 #include <unistd.h>
 
+/* crea + configura + arranca un decodificador para 'mime'. Algunos
+ * dispositivos no resuelven bien el decodificador por tipo: se reintenta con
+ * decodificadores software conocidos por nombre. */
+static AMediaCodec *create_codec(const char *mime, AMediaFormat *fmt,
+                                 char *err, int err_size)
+{
+    AMediaCodec *codec = AMediaCodec_createDecoderByType(mime);
+    if (codec && AMediaCodec_configure(codec, fmt, NULL, NULL, 0) == AMEDIA_OK &&
+        AMediaCodec_start(codec) == AMEDIA_OK)
+        return codec;
+    media_status_t st = AMEDIA_ERROR_UNKNOWN;
+    if (codec) {
+        st = AMediaCodec_configure(codec, fmt, NULL, NULL, 0);
+        AMediaCodec_delete(codec);
+    }
+    static const char *NAMES[] = {
+        "c2.android.aac.decoder", "OMX.google.aac.decoder",
+        "c2.android.flac.decoder", "OMX.google.flac.decoder",
+    };
+    for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+        codec = AMediaCodec_createCodecByName(NAMES[i]);
+        if (!codec) continue;
+        if (AMediaCodec_configure(codec, fmt, NULL, NULL, 0) == AMEDIA_OK &&
+            AMediaCodec_start(codec) == AMEDIA_OK) {
+            diag_step("mediacodec: usando decodificador por nombre %s", NAMES[i]);
+            return codec;
+        }
+        AMediaCodec_delete(codec);
+    }
+    snprintf(err, err_size, "El sistema no tiene decodificador para %s (estado %d)",
+             mime, (int)st);
+    return NULL;
+}
+
 static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
                                        char *err, int err_size)
 {
     *out_frames = 0;
+    err[0] = 0;
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
         snprintf(err, err_size, "No se pudo abrir el archivo");
@@ -388,11 +423,8 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
         return NULL;
     }
 
-    AMediaCodec *codec = AMediaCodec_createDecoderByType(mime);
-    if (!codec || AMediaCodec_configure(codec, fmt, NULL, NULL, 0) != AMEDIA_OK ||
-        AMediaCodec_start(codec) != AMEDIA_OK) {
-        snprintf(err, err_size, "El sistema no pudo crear el decodificador %s", mime);
-        if (codec) AMediaCodec_delete(codec);
+    AMediaCodec *codec = create_codec(mime, fmt, err, err_size);
+    if (!codec) {
         AMediaFormat_delete(fmt);
         AMediaExtractor_delete(ex);
         close(fd);
@@ -433,9 +465,15 @@ static int16_t *decode_with_mediacodec(const char *path, long *out_frames,
         memset(&info, 0, sizeof(info));
         ssize_t oidx = AMediaCodec_dequeueOutputBuffer(codec, &info, 2000);
         if (oidx >= 0) {
-            if (info.size > 0) {
+            /* el primer buffer suele ser cabecera de códec (csd), no audio */
+            if (info.size > 0 &&
+                !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
                 size_t obufsz = 0;
                 uint8_t *ob = AMediaCodec_getOutputBuffer(codec, (size_t)oidx, &obufsz);
+                if (!ob) {
+                    snprintf(err, err_size, "Buffer de salida del decodificador no disponible");
+                    failed = true;
+                }
                 size_t need = used + (size_t)info.size + 4096;
                 if (need > cap) {
                     while (cap < need) cap <<= 1;
