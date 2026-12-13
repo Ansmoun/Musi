@@ -1790,15 +1790,15 @@ static void draw_results(App *app)
 static void draw_error(App *app)
 {
     int w = ui_w(), h = ui_h();
-    ClearBackground((Color){ 26, 14, 19, 255 });
+    ClearBackground(theme_get()->bg);
     float cw = w < 640 ? (float)w - 32 : 600;
     Rectangle card = { ((float)w - cw) / 2, (float)h / 2 - 130, cw, 260 };
     panel(card, 250);
-    center_text("Algo salio mal", h / 2 - 92, 26, (Color){ 255, 120, 130, 255 });
+    center_text("Algo salio mal", h / 2 - 92, 26, theme_get()->judg[3]);
     {
         char nm[448];
         snprintf(nm, sizeof(nm), "%s", GetFileName(app->current_song));
-        text_marquee(nm, (int)(card.x + 24), h / 2 - 50, 17, TEXT_SUB, cw - 48);
+        text_marquee(nm, (int)(card.x + 24), h / 2 - 50, 19, TEXT_MAIN, cw - 48);
     }
     {
         /* mensaje con ajuste de linea simple por palabras (2 lineas max) */
