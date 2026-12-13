@@ -7,6 +7,7 @@
 #include "imgload.h"
 #include "platform_input.h"
 #include "theme.h"
+#include "diag.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -162,11 +163,59 @@ static float lane_center_x(int lane, int lanes)
     return r.x + lane_width(lanes) * (lane + 0.5f);
 }
 
+/* ------------------------------ perspectiva (B1) ------------------------------ */
+/* Proyeccion manual con punto de fuga: el road converge hacia el horizonte y
+ * las notas nacen lejanas (pequenas) y crecen hasta escala completa en el
+ * receptor. El TIMING no cambia: u sigue siendo el progreso lineal de la
+ * nota; solo se remapea la POSICION EN PANTALLA. */
+
+#define PERSP_CAM   2.2f    /* distancia de camara: menor = mas fuerza */
+#define PERSP_DEPTH 4.0f    /* profundidad del road en unidades de camara */
+
+static float persp_horizon_y(void)
+{
+    return ui_h() * 0.14f;
+}
+
+/* escala de ancho en el progreso u (0 = horizonte, 1 = receptor): s0..1 */
+static float persp_width_scale(float u)
+{
+    if (u < 0.0f) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    return PERSP_CAM / (PERSP_CAM + (1.0f - u) * PERSP_DEPTH);
+}
+
+/* progreso de pantalla normalizado 0..1 (horizonte..receptor) para u lineal */
+static float persp_screen_u(float u)
+{
+    float s0 = PERSP_CAM / (PERSP_CAM + PERSP_DEPTH);
+    return (persp_width_scale(u) - s0) / (1.0f - s0);
+}
+
+/* x de un carril en el progreso u: converge hacia el eje del road */
+static float lane_center_x_persp(int lane, int lanes, float u)
+{
+    Rectangle r = highway_rect();
+    float cx = r.x + r.width / 2.0f;
+    float xf = lane_center_x(lane, lanes);
+    return cx + (xf - cx) * persp_width_scale(u);
+}
+
 static float note_y_for_time(const GameState *g, double note_time)
 {
     Rectangle r = highway_rect();
+    (void)r;
     double dt = note_time - g->song_time;
-    return receptor_y() - (float)(dt / g->travel_time) * (receptor_y() - r.y);
+    float u = 1.0f - (float)(dt / g->travel_time);
+    float hy = persp_horizon_y();
+    return hy + (receptor_y() - hy) * persp_screen_u(u);
+}
+
+/* relleno de quad convexo (dos triangulos), para cuerpos de sostenida y road */
+static void fill_quad2(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color col)
+{
+    DrawTriangle(a, b, c, col);
+    DrawTriangle(a, c, d, col);
 }
 
 /* ------------------------------ fx ------------------------------ */
@@ -538,10 +587,16 @@ static void draw_background(const GameState *g)
 
     for (int l = 0; l < g->lanes; l++) {
         Rectangle r = highway_rect();
-        float x = lane_center_x(l, g->lanes);
+        float cxr = r.x + r.width / 2.0f;
+        float s0 = persp_width_scale(0.0f);
+        float hy = persp_horizon_y(), ybot = (float)ui_h();
+        float xlf = r.x + lane_width(g->lanes) * l;
+        float xrf = xlf + lane_width(g->lanes);
+        float xlt = cxr + (xlf - cxr) * s0, xrt = cxr + (xrf - cxr) * s0;
         Color c = LANE_COLOR[l];
-        c.a = 8;
-        DrawRectangle(x - lane_width(g->lanes) / 2, r.y, lane_width(g->lanes), r.height, c);
+        c.a = 7;
+        fill_quad2((Vector2){ xlt, hy }, (Vector2){ xrt, hy },
+                   (Vector2){ xrf, ybot }, (Vector2){ xlf, ybot }, c);
     }
 }
 
@@ -549,11 +604,30 @@ static void draw_highway(int lanes)
 {
     Rectangle r = highway_rect();
     float ry = receptor_y();
-    DrawRectangleRec(r, (Color){ 10, 9, 16, 150 });
-    for (int l = 1; l < lanes; l++)
-        DrawLineEx((Vector2){ r.x + lane_width(lanes) * l, r.y },
-                   (Vector2){ r.x + lane_width(lanes) * l, r.y + r.height }, 1.0f,
-                   (Color){ 130, 120, 200, 35 });
+    float hy = persp_horizon_y();
+    float cx = r.x + r.width / 2.0f;
+    float s0 = persp_width_scale(0.0f);
+
+    /* road en trapecio: converge al horizonte, sigue bajo los receptores */
+    float half_top = (r.width / 2.0f) * s0;
+    float half_bot = r.width / 2.0f;
+    float ybot = (float)ui_h();
+    fill_quad2((Vector2){ cx - half_top, hy }, (Vector2){ cx + half_top, hy },
+               (Vector2){ cx + half_bot, ybot }, (Vector2){ cx - half_bot, ybot },
+               (Color){ 10, 9, 16, 165 });
+
+    /* divisores de carril: rectas que convergen */
+    for (int l = 1; l < lanes; l++) {
+        float xf = r.x + lane_width(lanes) * l;
+        float xt = cx + (xf - cx) * s0;
+        DrawLineEx((Vector2){ xt, hy }, (Vector2){ xf, ybot }, 1.0f,
+                   (Color){ 130, 120, 200, 40 });
+    }
+    /* bordes del road */
+    Color edge = { 150, 140, 210, 60 };
+    DrawLineEx((Vector2){ cx - half_top, hy }, (Vector2){ cx - half_bot, ybot }, 1.5f, edge);
+    DrawLineEx((Vector2){ cx + half_top, hy }, (Vector2){ cx + half_bot, ybot }, 1.5f, edge);
+    /* linea de golpe */
     DrawLineEx((Vector2){ r.x, ry }, (Vector2){ r.x + r.width, ry }, 2.0f,
                (Color){ 150, 110, 255, 90 });
 }
@@ -573,9 +647,9 @@ static void draw_receptors(const GameState *g)
         Color base = LANE_COLOR[l];
         Color fill = base;
         fill.a = held || flash ? 150 : 38;
-        DrawRectangleRounded(rec, 0.6f, 8, fill);
+        DrawRectangleRec(rec, fill);
         if (held || flash)
-            DrawRectangleRoundedLinesEx(rec, 0.6f, 8, 2.5f, base);
+            DrawRectangleLinesEx(rec, 2.5f, base);
         const char *label = lane_key_label(KEYMAP_PRIMARY[mode][l]);
         int fs = 18;
         int tw = text_measure(label, fs);
@@ -595,25 +669,34 @@ static void draw_receptors(const GameState *g)
 }
 
 /* cuerpo de la sostenida activa: de la cola (arriba) hasta la cabeza o el
- * receptor si se esta sosteniendo; visible aunque next_note ya la paso */
+ * receptor si se esta sosteniendo; visible aunque next_note ya la paso.
+ * Trapecio que respeta la perspectiva en ambos extremos. */
 static void draw_hold_body(const GameState *g, const ChartNote *n)
 {
     int lane = n->lane % g->lanes;
     float lw = lane_width(g->lanes);
-    float half = lw / 2.0f - 9.0f;
     float x = lane_center_x(lane, g->lanes);
     Color c = LANE_COLOR[lane];
     float ytail = note_y_for_time(g, n->time + n->duration);
     float ybot = receptor_y();
     if (ytail < ybot - 4.0f) {
+        double dt_tail = (n->time + n->duration) - g->song_time;
+        float u_tail = 1.0f - (float)(dt_tail / g->travel_time);
+        float st = persp_width_scale(u_tail) / persp_width_scale(1.0f);
+        float sb = 1.0f;
+        float half = lw / 2.0f - 9.0f;
+        float cx = highway_rect().x + highway_rect().width / 2.0f;
+        float xt = cx + (x - cx) * st;
         Color body = c;
         body.a = 200;
-        Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
-        DrawRectangleRec(body_r, body);
-        Color edge = c;
-        edge.a = 255;
-        DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
-                         edge);
+        fill_quad2((Vector2){ xt - (half) * st, ytail },
+                   (Vector2){ xt + (half) * st, ytail },
+                   (Vector2){ x + half * sb, ybot },
+                   (Vector2){ x - half * sb, ybot }, body);
+        Color edgec = c;
+        edgec.a = 255;
+        DrawLineEx((Vector2){ xt - half * st, ytail }, (Vector2){ x - half * sb, ybot }, 3.0f, edgec);
+        DrawLineEx((Vector2){ xt + half * st, ytail }, (Vector2){ x + half * sb, ybot }, 3.0f, edgec);
     }
 }
 
@@ -627,20 +710,21 @@ static void draw_hold_head_bright(const GameState *g, int lane)
     float y = receptor_y();
     Color c = LANE_COLOR[lane % g->lanes];
     Rectangle rec = { x - half, y - 12, half * 2, 24 };
-    DrawRectangleRounded(rec, 0.75f, 8, c);
+    DrawRectangleRec(rec, c);
     Color top = c;
     top.r = (unsigned char)(255 - (255 - top.r) * 0.25f);
     top.g = (unsigned char)(255 - (255 - top.g) * 0.25f);
     top.b = (unsigned char)(255 - (255 - top.b) * 0.25f);
     top.a = 255;
     Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 6 };
-    DrawRectangleRounded(hi, 0.9f, 4, top);
+    DrawRectangleRec(hi, top);
 }
 
 static void draw_notes(const GameState *g)
 {
     Rectangle r = highway_rect();
     float lw = lane_width(g->lanes);
+    (void)r;
     /* sostenidas en curso antes de next_note: el cuerpo sigue visible */
     for (int i = 0; i < g->next_note; i++) {
         if (g->hold_state[i] == 1 && g->chart->notes[i].duration > 0.0f) {
@@ -650,29 +734,42 @@ static void draw_notes(const GameState *g)
     }
     for (int i = g->next_note; i < g->chart->count; i++) {
         const ChartNote *n = &g->chart->notes[i];
-        if (n->time - g->song_time > g->travel_time + 0.2) break;
+        double dtn = n->time - g->song_time;
+        if (dtn > g->travel_time + 0.2) break;
         int st = n->duration > 0.0f ? g->hold_state[i] : 0;
         if (g->note_judged[i] && st != 1) continue;
+        if (dtn > g->travel_time && st != 1) continue;   /* aun tras el horizonte */
+        float u = 1.0f - (float)(dtn / g->travel_time);
+        float scl = persp_width_scale(u);
         float y = note_y_for_time(g, n->time);
-        if (y < r.y - 30 && st != 1) continue;
         int lane = n->lane % g->lanes;
-        float x = lane_center_x(lane, g->lanes);
-        float half = lw / 2.0f - 9.0f;
+        float x = lane_center_x_persp(lane, g->lanes, u);
+        float half = (lw / 2.0f - 9.0f) * scl;
         Color c = LANE_COLOR[lane];
 
         /* cuerpo de la sostenida pendiente, por encima de la cabeza */
         if (n->duration > 0.0f && st == 0) {
             float ytail = note_y_for_time(g, n->time + n->duration);
-            float ybot = y - 12.0f;
+            double dtt = (n->time + n->duration) - g->song_time;
+            float ut = 1.0f - (float)(dtt / g->travel_time);
+            float sct = persp_width_scale(ut < 0.0f ? 0.0f : ut);
+            float xtail = lane_center_x_persp(lane, g->lanes, ut < 0.0f ? 0.0f : ut);
+            float ybot = y - 12.0f * scl;
             if (ytail < ybot - 4.0f) {
                 Color body = c;
                 body.a = 95;
-                Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
-                DrawRectangleRec(body_r, body);
-                Color edge = c;
-                edge.a = 130;
-                DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
-                                 edge);
+                float half_t = (lw / 2.0f - 9.0f) * sct;
+                float cxr = r.x + r.width / 2.0f;
+                float xt = cxr + (xtail - cxr) * sct;
+                float xb = cxr + (x - cxr) * scl;
+                fill_quad2((Vector2){ xt - half_t + 7 * sct, ytail },
+                           (Vector2){ xt + half_t - 7 * sct, ytail },
+                           (Vector2){ xb + half - 7 * scl, ybot },
+                           (Vector2){ xb - half + 7 * scl, ybot }, body);
+                Color edgec = c;
+                edgec.a = 130;
+                DrawLineEx((Vector2){ xt - half_t + 7 * sct - 2, ytail },
+                           (Vector2){ xb - half + 7 * scl - 2, ybot }, 4.0f, edgec);
             }
         }
 
@@ -684,15 +781,15 @@ static void draw_notes(const GameState *g)
         }
 
         if (g->note_judged[i]) continue;
-        Rectangle rec = { x - half, y - 12, half * 2, 24 };
-        DrawRectangleRounded(rec, 0.75f, 8, c);
-        Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 6 };
+        Rectangle rec = { x - half, y - 12 * scl, half * 2, 24 * scl };
+        DrawRectangleRec(rec, c);
+        Rectangle hi = { rec.x + 4 * scl, rec.y + 3 * scl, rec.width - 8 * scl, 6 * scl };
         Color top = c;
         top.r = (unsigned char)(255 - (255 - top.r) * 0.4f);
         top.g = (unsigned char)(255 - (255 - top.g) * 0.4f);
         top.b = (unsigned char)(255 - (255 - top.b) * 0.4f);
         top.a = 190;
-        DrawRectangleRounded(hi, 0.9f, 4, top);
+        DrawRectangleRec(hi, top);
     }
 }
 
@@ -836,6 +933,21 @@ static void draw_game(GameState *g, float dt)
     draw_fx(g);
     draw_hud(g);
     draw_error_bar(g);
+
+    /* sonda de rendimiento (solo diagnostico, MUSI_DEBUG=1): fps cada 5 s */
+    {
+        static int   frames = 0;
+        static double t0 = 0;
+        frames++;
+        double now = GetTime();
+        if (t0 == 0) t0 = now;
+        if (now - t0 >= 5.0) {
+            diag_step("fps juego: %.1f (%d frames en %.1fs)",
+                      frames / (now - t0), frames, now - t0);
+            frames = 0;
+            t0 = now;
+        }
+    }
 }
 
 static void draw_pause_overlay(GameState *g)
