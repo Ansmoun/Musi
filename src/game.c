@@ -996,8 +996,9 @@ static void draw_error_bar(const GameState *g)
     }
     Color line = { 255, 255, 255, 40 };
     DrawLineEx((Vector2){ cx - half, cy }, (Vector2){ cx + half, cy }, 2.0f, line);
-    DrawLineEx((Vector2){ cx, cy - 7 }, (Vector2){ cx, cy + 7 }, 2.0f,
-               (Color){ 150, 110, 255, 130 });
+    Color tick = theme_get()->accent;
+    tick.a = 130;
+    DrawLineEx((Vector2){ cx, cy - 7 }, (Vector2){ cx, cy + 7 }, 2.0f, tick);
     for (int i = 0; i < g->err_count; i++) {
         int idx = (g->err_head - 1 - i + 24 * 2) % 24;
         float d = g->err_hist[idx];

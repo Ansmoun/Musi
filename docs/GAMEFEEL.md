@@ -70,5 +70,17 @@ Lo que toque hit detection/timing va por ALFA (protocolo), no en paralelo.
 
 ## Implementación en esta sesión
 
-P1, P2 y P3 (una unidad): juicio con precisión, anillo de anticipación y
-hit lighting. P4/P5/P6 quedan propuestos para la siguiente unidad/sesión.
+P1–P6 implementadas (fe42192, b652d40, c5448f8): EARLY/LATE en juicios,
+anillo de anticipación, hit lighting, intensidad por densidad, hito de
+combo con flash de borde y partículas direccionales. Añadido el mismo día:
+score del HUD con count-up suave y colores de juicio desde el tema.
+
+## Candidatas siguientes (P7+, propuestas — no implementar sin orden)
+
+| Id | Agregado | Referente | Coste | Nota |
+|---|---|---|---|---|
+| P7 | Feedback sonoro por juicio (tick agudo en PERFECT, grave en MISS) | Muse Dash | medio | audio: coordinar con ALFA (SFX del juego, no de menú) |
+| P8 | Ventanas de timing visibles en Opciones (mostrar ±ms del juicio) | osu!mania | bajo | UI: fila nueva en Opciones + datos ya en err_hist |
+| P9 | Progresión de intensidad por sección (intro/estribillo desde el análisis) | Project Diva | alto | necesita datos de sección en el chart (ALFA) |
+| P10 | Muerte de combo (screen shake sutil + apagado del glow) | Guitar Hero | bajo | render-only, usa combo/miss existentes |
+
