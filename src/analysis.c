@@ -18,6 +18,10 @@
 /* difficulty tuning */
 static const float DIFF_MIN_GAP[DIFF_COUNT]  = { 0.26f, 0.17f, 0.115f, 0.085f };
 static const float DIFF_KEEP[DIFF_COUNT]     = { 0.35f, 0.62f, 0.82f, 1.00f };
+/* hueco minimo ENTRE CARRILES (streams jugables: tope fisico ~13 notas/s en
+ * EXPERT, cf. streams de StepMania/Beat Saber; antes se permitia 0.55*gap,
+ * que generaba rajadas de 50 ms imposibles de un solo jugador) */
+static const float DIFF_MIN_GAP_ALL[DIFF_COUNT] = { 0.20f, 0.15f, 0.11f, 0.078f };
 
 /* ------------------------------ FFT (radix-2) ------------------------------ */
 
@@ -314,52 +318,94 @@ static float estimate_bpm(const float *mono, int sample_rate, long frame_count)
     return best_bpm;
 }
 
-static void estimate_phase(const Onsets *o, float beat_len, float *out_phase, float *out_grid)
+/* Refinado fino de tempo y rejilla alrededor del BPM de la autocorrelacion:
+ * barrido local de BPM (+-2.5, paso 0.05) x division {4, 3, 6} x fase. */
+static void refine_grid(const Onsets *o, float *bpm, int *div, float *phase)
 {
-    /* estimate phase on the 8th-note grid (more stable), snap to 16ths later */
-    float grid = beat_len / 2.0f;
-    if (grid < 0.06f) grid = 0.06f;
-    float best_phase = 0.0f, best_score = -1e30f;
-    int steps = 64;
-    for (int s = 0; s < steps; s++) {
-        float phase = grid * s / steps;
-        float score = 0.0f;
-        for (int i = 0; i < o->count; i++) {
-            float d = fmodf(o->time[i] - phase, grid);
-            if (d < 0) d += grid;
-            if (d > grid / 2) d -= grid;
-            float ad = fabsf(d);
-            if (ad < 0.045f) score += o->strength[i] * (1.0f - ad / 0.045f);
+    int best_div = 4;
+    float best_bpm = *bpm, best_phase = 0.0f, best_score = -1e30f;
+    static const int DIVS[3] = { 4, 3, 6 };
+    for (int di = 0; di < 3; di++) {
+        float d0 = (float)DIVS[di];
+        for (float b = *bpm - 2.5f; b <= *bpm + 2.5f; b += 0.05f) {
+            if (b < 60.0f || b > 200.0f) continue;
+            float beat_len = 60.0f / b;
+            float grid = beat_len / d0;
+            if (grid < 0.045f) continue;
+            for (int s = 0; s < 48; s++) {
+                float ph = grid * s / 48.0f;
+                float score = 0.0f;
+                for (int i = 0; i < o->count; i++) {
+                    float d = fmodf(o->time[i] - ph, grid);
+                    if (d < 0) d += grid;
+                    if (d > grid / 2) d -= grid;
+                    float ad = fabsf(d);
+                    if (ad < 0.045f) score += o->strength[i] * (1.0f - ad / 0.045f);
+                }
+                if (score > best_score) {
+                    best_score = score;
+                    best_bpm = b;
+                    best_div = DIVS[di];
+                    best_phase = ph;
+                }
+            }
         }
-        if (score > best_score) { best_score = score; best_phase = phase; }
     }
-    *out_phase = best_phase;
-    *out_grid = beat_len / 4.0f; /* snapping grid: 16ths */
+    *bpm = best_bpm;
+    *div = best_div;
+    *phase = best_phase;
 }
 
+/* carriles: contenido espectral -> carril base; en streams (hueco < 0.22 s)
+ * el carril se mueve SUAVE (max. 1 por golpe, alternando manos cuando hay
+ * 2+ carriles, cf. streams de StepMania/Beat Saber y alternancia de osu!)
+ * en vez de saltar binariamente entre extremos (sentido de "aleatorio"). */
 static void assign_lanes(Onsets *o, int lanes)
 {
     if (lanes < 1) lanes = 1;
     if (lanes > MAX_LANES) lanes = MAX_LANES;
     int prev_lane = -1;
-    int alt = 0;
+    float prev_time = -10.0f;
     for (int i = 0; i < o->count; i++) {
         float b = o->bass[i], m = o->mid[i], h = o->high[i];
-        /* spectral band -> position 0..1 across the highway */
         float p;
         if (b >= m && b >= h)      p = 0.12f;
         else if (m >= b && m >= h) p = 0.50f;
         else                       p = 0.88f;
-        int lo = (int)(p * (lanes - 1));
-        if (lo < 0) lo = 0;
-        if (lo > lanes - 1) lo = lanes - 1;
-        int hi = lo + 1 < lanes ? lo + 1 : lo - 1;
-        if (hi < 0) hi = lo;
-        int lane = (alt = !alt) ? lo : hi;
-        if (lane == prev_lane) lane = (lane == lo) ? hi : lo;
-        if (lane == prev_lane) lane = (lane + 1) % lanes; /* safety */
+        int lb = (int)(p * (lanes - 1) + 0.5f);
+        if (lb < 0) lb = 0;
+        if (lb > lanes - 1) lb = lanes - 1;
+
+        int lane;
+        bool stream = prev_lane >= 0 && (o->time[i] - prev_time) < 0.22f;
+        if (stream) {
+            /* avanzar hacia el carril base como maximo 1 paso */
+            if (lb > prev_lane) lane = prev_lane + 1;
+            else if (lb < prev_lane) lane = prev_lane - 1;
+            else lane = prev_lane;
+            /* repetir carril en stream (jack) solo si es el base y no hay
+             * alternativa inmediata; si no, desviar al vecino libre */
+            if (lane == prev_lane && lanes > 1) {
+                int dir = (prev_lane == 0) ? 1 : (prev_lane == lanes - 1)
+                        ? -1 : ((i & 1) ? 1 : -1);
+                lane = prev_lane + dir;
+            }
+            /* alternancia de manos en 2+ carriles: si el movimiento cae en la
+             * misma mano que el anterior con hueco muy corto, cruzar */
+            int half = (lanes + 1) / 2;
+            if (lanes >= 3 && (o->time[i] - prev_time) < 0.13f &&
+                (lane / half) == (prev_lane / half)) {
+                int mirror = lanes - 1 - lane;
+                if (mirror != prev_lane) lane = mirror;
+            }
+        } else {
+            lane = lb;
+        }
+        if (lane < 0) lane = 0;
+        if (lane > lanes - 1) lane = lanes - 1;
         o->lane[i] = lane;
         prev_lane = lane;
+        prev_time = o->time[i];
     }
 }
 
@@ -480,11 +526,13 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
     if (!o) { free(pulse); return NULL; }
 
     float bpm = estimate_bpm(mono, sample_rate, frame_count);
+    int grid_div = 4;
+    float phase = 0.0f;
+    refine_grid(o, &bpm, &grid_div, &phase);
     float beat_len = 60.0f / bpm;
-    float phase = 0.0f, grid = beat_len / 4.0f;
-    estimate_phase(o, beat_len, &phase, &grid);
+    float grid = beat_len / (float)grid_div;
 
-    /* snap onsets to the 16th-note grid when close */
+    /* snap onsets to the chosen grid (16ths / 8th triplets / 16th triplets) */
     for (int i = 0; i < o->count; i++) {
         float k = floorf((o->time[i] - phase) / grid + 0.5f);
         float snapped = phase + k * grid;
@@ -499,6 +547,7 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
     free(sorted);
 
     float min_gap = DIFF_MIN_GAP[diff];
+    float min_gap_all = DIFF_MIN_GAP_ALL[diff];
     assign_lanes(o, lanes);
 
     Chart *c = calloc(1, sizeof(Chart));
@@ -508,7 +557,7 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
     for (int i = 0; i < o->count; i++) {
         if (o->strength[i] < keep_thr) continue;
         if (o->time[i] - last_time < min_gap && o->lane[i] == last_lane) continue;
-        if (o->time[i] - last_time < min_gap * 0.55f) continue;
+        if (o->time[i] - last_time < min_gap_all) continue;
         c->notes[c->count].time = o->time[i];
         c->notes[c->count].lane = o->lane[i];
         c->notes[c->count].strength = o->strength[i];
