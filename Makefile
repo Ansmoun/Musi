@@ -49,6 +49,14 @@ test: build/test_analysis build/test_audio build/test_pcm_buffer build/test_plat
 probe: build/audio_probe
 	./build/audio_probe
 
+bench: build/chart_bench
+	./build/chart_bench
+
+build/chart_bench: tools/chart_bench.c src/analysis.c src/audio.c src/pcm_buffer.c src/util.c src/diag.c src/*.h tests/raylib_stubs.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -I $(RAYLIB_INCLUDE) -o $@ tools/chart_bench.c src/analysis.c \
+		src/audio.c src/pcm_buffer.c src/util.c src/diag.c tests/raylib_stubs.c -lm
+
 build/audio_probe: tools/audio_probe.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(RAYLIB_CFLAGS) -o $@ tools/audio_probe.c $(RAYLIB_LIBS) $(RAYLIB_RPATH)
