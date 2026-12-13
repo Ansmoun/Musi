@@ -42,6 +42,13 @@ archivo .m4a
 - `make test` → `./build/test_audio`: A/B del mismo M4A contra la referencia
   directa de ffmpeg a 44100 Hz (rms 0.6) y a 48000 Hz nativo (rms 0.4),
   comparados tras la normalización de audio_decode a 44100 Hz estéreo.
+  La tasa 48k es la habitual de mezcla en Android: la cadena la re-muestrea
+  a 44100 por diseño.
+- Robustez de portadas embebidas (mismo archivo M4A): gcc `-fanalyzer` encontró
+  un over-read de heap en `cover.c mp4_find()` con un átomo `meta` que termina
+  justo al final del buffer (underflow de `size_t` en la longitud de la
+  recursión). Corregido con test de regresión; evidencia ASAN: sin el fix el
+  binario de test aborta (`heap-buffer-overflow`), con el fix 0 errores.
 - `make android-check`: audio.c/pcm_buffer.c/platform_input.c compilan con
   `-DPLATFORM_ANDROID` contra stubs del NDK (0 warnings).
 
