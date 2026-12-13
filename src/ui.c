@@ -182,8 +182,11 @@ static bool ci_contains(const char *hay, const char *needle)
 static void browser_rebuild_view(App *app)
 {
     if (app->fview_cap < app->song_count) {
-        app->fview_cap = app->song_count + 32;
-        app->fview = realloc(app->fview, sizeof(int) * (size_t)app->fview_cap);
+        int cap = app->song_count + 32;
+        int *fv = realloc(app->fview, sizeof(int) * (size_t)cap);
+        if (!fv) { app->fview_n = 0; return; }
+        app->fview = fv;
+        app->fview_cap = cap;
     }
     int n = 0;
     for (int i = 0; i < app->song_count; i++) {

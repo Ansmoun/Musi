@@ -95,13 +95,38 @@ static void *sampler(void *arg)
 static void crash_handler(int sig)
 {
     if (g_fd >= 0) {
-        char line[256];
-        int n = snprintf(line, sizeof(line),
-                         "[musi-diag] CRASH senal=%d tras t=%.2fs  ultimo paso: %s\n",
-                         sig, now_s() - g_t0, g_step);
-        ssize_t rc = write(g_fd, line, (size_t)n);
+        /* solo funciones async-signal-safe (write, aritmetica); snprintf no
+         * lo es y puede bloquear con el allocador retenido por el crash */
+        char line[160];
+        size_t n = 0;
+        const char *pre = "[musi-diag] CRASH senal=";
+        for (const char *s = pre; *s && n < sizeof(line) - 1; s++) line[n++] = *s;
+        int v = sig;
+        if (v < 0) { line[n++] = '-'; v = -v; }
+        char num[12];
+        int m = 0;
+        do { num[m++] = (char)('0' + v % 10); v /= 10; } while (v && m < 12);
+        while (m > 0 && n < sizeof(line) - 1) line[n++] = num[--m];
+        unsigned t = (unsigned)((now_s() - g_t0) * 100.0);   /* centesimas */
+        const char *mid = " tras t=";
+        for (const char *s = mid; *s && n < sizeof(line) - 1; s++) line[n++] = *s;
+        v = (int)(t / 100);
+        m = 0;
+        do { num[m++] = (char)('0' + v % 10); v /= 10; } while (v && m < 12);
+        while (m > 0 && n < sizeof(line) - 1) line[n++] = num[--m];
+        if (n < sizeof(line) - 1) line[n++] = '.';
+        v = (int)(t % 100);
+        m = 0;
+        do { num[m++] = (char)('0' + v % 10); v /= 10; } while (v && m < 2);
+        while (m > 0 && n < sizeof(line) - 1) line[n++] = num[--m];
+        const char *mid2 = "s  ultimo paso: ";
+        for (const char *s = mid2; *s && n < sizeof(line) - 1; s++) line[n++] = *s;
+        for (const char *s = g_step[0] ? g_step : "?"; *s && n < sizeof(line) - 1; s++)
+            line[n++] = *s;
+        if (n < sizeof(line) - 1) line[n++] = '\n';
+        ssize_t rc = write(g_fd, line, n);
         (void)rc;
-        rc = write(STDERR_FILENO, line, (size_t)n);
+        rc = write(STDERR_FILENO, line, n);
         (void)rc;
     }
     signal(sig, SIG_DFL);

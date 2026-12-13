@@ -1,6 +1,7 @@
 /* test_audio.c - WAV decode + util smoke test (no raylib needed: stubs) */
 #include "../src/audio.h"
 #include "../src/util.h"
+#include "../src/cover.h"
 
 #include <assert.h>
 #include <math.h>
@@ -157,6 +158,31 @@ int main(void)
     s = audio_decode("/tmp/definitely_missing_file.wav", err, sizeof(err));
     CHECK(s == NULL, "missing file -> NULL");
     CHECK(err[0] != 0, "error message set");
+
+    /* regression cover: M4A malformado con 'meta' como ultimo atomo (payload
+     * vacio, termina en EOF): mp4_find restaba el skip de 4 bytes a un
+     * remaining de 0 -> underflow de size_t -> over-read de heap */
+    {
+        FILE *f = fopen("/tmp/musi_bad_cover.m4a", "wb");
+        if (f) {
+            static const uint8_t ftyp[16] =
+                { 0,0,0,16,'f','t','y','p','M','4','A',' ',0,0,0,0 };
+            uint8_t fre[40] = { 0 };
+            fre[3] = 40; fre[4]='f'; fre[5]='r'; fre[6]='e'; fre[7]='e';
+            uint8_t moov[24] = { 0 };   /* moov(24){ udta(16){ meta(8) } } */
+            moov[3] = 24; moov[4]='m'; moov[5]='o'; moov[6]='o'; moov[7]='v';
+            moov[11] = 16; moov[12]='u'; moov[13]='d'; moov[14]='t'; moov[15]='a';
+            moov[19] = 8; moov[20]='m'; moov[21]='e'; moov[22]='t'; moov[23]='a';
+            fwrite(ftyp, 1, 16, f);
+            fwrite(fre, 1, 40, f);
+            fwrite(moov, 1, 24, f);
+            fclose(f);
+            char out[512];
+            CHECK(!cover_extract_to_cache("/tmp/musi_bad_cover.m4a", out, sizeof(out)),
+                  "m4a malformado (meta ultimo atomo) rechazado sin over-read");
+            remove("/tmp/musi_bad_cover.m4a");
+        }
+    }
 
     /* reloj de reproduccion: referencia por flip del dispositivo + interpolacion
      * suave (regresion del escalon de +186 ms que sacaba el timing del juego) */
