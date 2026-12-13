@@ -82,6 +82,24 @@ fill sin referencia; recall 1.00 = no pierde onsets.)
    manos en streams; Synthesia evita saltos bruscos. Elimina el patrón
    "aleatorio" percibido.
 
+## Jugabilidad de carriles (EXPT)
+
+`./build/chart_bench` (demo.wav) y `./build/chart_bench /tmp/musiset/prueba_dystopia.m4a`:
+
+| Pista | %cambio carril | max_jack | stream_max |
+|---|---|---|---|
+| click120 | 84 % | 3 | 0 |
+| semicorcheas90 | 100 % | 1 | 0 |
+| bateria128 | 76 % | 3 | 1 |
+| tresillos100 | 93 % | 3 | 0 |
+| demo.wav (real) | 90 % | 3 | 4 |
+| prueba_dystopia.m4a (real) | 86 % | 5 | 5 |
+
+- max_jack de la M4A real bajó de 9 a 5 con el tope de repeticiones en
+  `assign_lanes` (antes el carril era siempre la banda dominante cuando esta
+  no cambiaba; los 5 restantes vienen de dobles insertados a posteriori).
+- 0 streams largos sin descanso: el tope de hueco mínimo parte los passages.
+
 ## Conclusión EXPERT
 
 - Densidad máxima sostenida: 5.7 notas/s en semicorcheas reales (jugable),
