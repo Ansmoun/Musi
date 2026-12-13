@@ -366,6 +366,7 @@ static void assign_lanes(Onsets *o, int lanes)
     if (lanes > MAX_LANES) lanes = MAX_LANES;
     int prev_lane = -1;
     float prev_time = -10.0f;
+    int run = 1;                /* repeticiones consecutivas en el mismo carril */
     for (int i = 0; i < o->count; i++) {
         float b = o->bass[i], m = o->mid[i], h = o->high[i];
         float p;
@@ -400,10 +401,20 @@ static void assign_lanes(Onsets *o, int lanes)
             }
         } else {
             lane = lb;
+            /* tope de jack tambien fuera de streams (cita osu!: 3 repeticiones
+             * maximo en el mismo carril antes de mover; evita patron monotono
+             * cuando la banda dominante no cambia) */
+            if (lane == prev_lane && lanes > 1 && run >= 3) {
+                int dir = (prev_lane == 0) ? 1 : (prev_lane == lanes - 1)
+                        ? -1 : ((run & 1) ? 1 : -1);
+                lane = prev_lane + dir;
+            }
         }
         if (lane < 0) lane = 0;
         if (lane > lanes - 1) lane = lanes - 1;
         o->lane[i] = lane;
+        if (lane == prev_lane) run++;
+        else run = 1;
         prev_lane = lane;
         prev_time = o->time[i];
     }

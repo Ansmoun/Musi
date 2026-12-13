@@ -137,6 +137,9 @@ typedef struct {
     int    simultaneas;   /* pares a < 30 ms */
     double en_rejilla;    /* % de notas a < 25 ms de un multiplo del beat/4 */
     int    notas;
+    double cambia_carril; /* % de pasos consecutivos que cambian de carril */
+    int    max_jack;      /* repeticiones consecutivas en el mismo carril */
+    int    stream_max;    /* racha mas larga con hueco < 150 ms */
 } Metricas;
 
 static int cmp_double(const void *a, const void *b)
@@ -144,6 +147,8 @@ static int cmp_double(const void *a, const void *b)
     double x = *(const double *)a, y = *(const double *)b;
     return (x > y) - (x < y);
 }
+
+static void medir_carriles(const Chart *c, Metricas *m);
 
 static void medir(const Track *tr, const Chart *c, Metricas *m)
 {
@@ -201,6 +206,35 @@ static void medir(const Track *tr, const Chart *c, Metricas *m)
     m->gap_min_ms = ndt > 0 ? dt[0] * 1000.0 : 0.0;
     free(dt);
     m->en_rejilla = c->count > 1 ? (double)rejilla / (c->count - 1) : 0.0;
+    medir_carriles(c, m);
+}
+
+/* jugabilidad de carriles (cita osu!/StepMania: alternancia en streams,
+ * jacks puntuales, streams con descansos) */
+static void medir_carriles(const Chart *c, Metricas *m)
+{
+    int pasos = 0, cambios = 0, jack = 1, max_jack = 1, stream = 0, stream_max = 0;
+    for (int i = 1; i < c->count; i++) {
+        double d = c->notes[i].time - c->notes[i - 1].time;
+        if (d < 0.03) continue;                     /* simultanea, no es paso */
+        pasos++;
+        if (c->notes[i].lane != c->notes[i - 1].lane) {
+            cambios++;
+            jack = 1;
+        } else {
+            jack++;
+            if (jack > max_jack) max_jack = jack;
+        }
+        if (d < 0.15) {
+            stream++;
+            if (stream > stream_max) stream_max = stream;
+        } else {
+            stream = 0;
+        }
+    }
+    m->cambia_carril = pasos > 0 ? (double)cambios / pasos : 0.0;
+    m->max_jack = max_jack;
+    m->stream_max = stream_max;
 }
 
 static void cabecera(void)
@@ -220,6 +254,9 @@ int main(int argc, char **argv)
 {
     static const char *DIFS[DIFF_COUNT] = { "EASY", "NORM", "HARD", "EXPT" };
     int fallos = 0;
+    Metricas expt_m[6];                 /* jugabilidad EXPT: 4 sinteticas + real */
+    const char *expt_nom[6];
+    int expt_n = 0;
 
     Track tracks[4];
     track_click120(&tracks[0]);
@@ -239,15 +276,20 @@ int main(int argc, char **argv)
             Metricas m;
             medir(tr, c, &m);
             fila(NOMBRES[ti], DIFS[d], &m, c->bpm);
+            if (d == DIFF_EXPERT && expt_n < 6) { expt_m[expt_n] = m; expt_nom[expt_n] = NOMBRES[ti]; expt_n++; }
             chart_free(c);
         }
     }
 
-    /* pista real: music/demo.wav */
+    /* pista real: music/demo.wav (o ruta pasada como argv[1], vale M4A) */
     const char *demo = argc > 1 ? argv[1] : "music/demo.wav";
     char err[256] = { 0 };
     SongData *s = audio_decode(demo, err, sizeof(err));
     if (s) {
+        const char *slash = strrchr(demo, '/');
+        const char *nom_real = slash ? slash + 1 : demo;
+        char nom[32];
+        snprintf(nom, sizeof(nom), "%.20s (real)", nom_real);
         float *mono = song_data_mono_float(s);
         /* ground truth aproximada: picos del propio flujo espectral NO valen
          * como verdad; para la pista real se reportan solo metricas de forma
@@ -255,7 +297,7 @@ int main(int argc, char **argv)
         cabecera();
         for (int d = 0; d < DIFF_COUNT; d++) {
             Chart *c = analysis_generate(mono, s->sample_rate, s->frame_count, d, 4, false, false);
-            if (!c) { printf("%-28s %-7s SIN CHART\n", "demo.wav (real)", DIFS[d]); fallos++; continue; }
+            if (!c) { printf("%-28s %-7s SIN CHART\n", nom, DIFS[d]); fallos++; continue; }
             Metricas m;
             memset(&m, 0, sizeof(m));
             m.notas = c->count;
@@ -269,7 +311,14 @@ int main(int argc, char **argv)
             }
             m.gap_min_ms = gmin < 1e8 ? gmin * 1000.0 : 0;
             m.simultaneas = sim;
-            fila("demo.wav (real)", DIFS[d], &m, c->bpm);
+            m.notas = c->count;
+            medir_carriles(c, &m);
+            fila(nom, DIFS[d], &m, c->bpm);
+            if (d == DIFF_EXPERT && expt_n < 6) {
+                expt_m[expt_n] = m;
+                expt_nom[expt_n] = nom;
+                expt_n++;
+            }
             chart_free(c);
         }
         free(mono);
@@ -277,6 +326,12 @@ int main(int argc, char **argv)
     } else {
         printf("demo.wav no disponible (%s): omitida\n", err);
     }
+
+    /* jugabilidad de carriles en EXPERT */
+    printf("\njugabilidad EXPT (carriles): %6s %9s %8s\n", "%cambio", "max_jack", "stream_max");
+    for (int i = 0; i < expt_n; i++)
+        printf("%-28s %11.0f %9d %8d\n", expt_nom[i],
+               expt_m[i].cambia_carril * 100.0, expt_m[i].max_jack, expt_m[i].stream_max);
 
     printf(fallos ? "\nBENCH: %d fallos\n" : "\nBENCH: OK\n", fallos);
     return fallos ? 1 : 0;
