@@ -148,6 +148,30 @@ int main(void)
                 chart_free(l);
             }
             remove("/tmp/musi_test.chart");
+
+            /* roundtrip con sostenidas: la duration (v2) debe sobrevivir */
+            Chart *hc = analysis_generate(mono, SR, frames, DIFF_NORMAL, 4, false, true);
+            CHECK(hc != NULL && hc->count > 0, "chart con holds generado");
+            if (hc && hc->count > 0) {
+                int con_holds = 0;
+                for (int i = 0; i < hc->count; i++)
+                    if (hc->notes[i].duration > 0.01f) con_holds++;
+                CHECK(con_holds > 0, "holds: hay notas con duration > 0");
+                CHECK(chart_save(hc, "/tmp/musi_test_holds.chart"), "holds: chart saved");
+                Chart *hl = chart_load("/tmp/musi_test_holds.chart");
+                CHECK(hl != NULL && hl->count == hc->count, "holds: roundtrip cargado");
+                if (hl) {
+                    int same = 1;
+                    for (int i = 0; i < hc->count && same; i++)
+                        same = fabsf(hl->notes[i].time - hc->notes[i].time) < 1e-4 &&
+                               hl->notes[i].lane == hc->notes[i].lane &&
+                               fabsf(hl->notes[i].duration - hc->notes[i].duration) < 1e-4;
+                    CHECK(same, "holds: duration persiste en el roundtrip");
+                    chart_free(hl);
+                }
+                remove("/tmp/musi_test_holds.chart");
+            }
+            chart_free(hc);
         }
         chart_free(c);
     }
