@@ -31,7 +31,7 @@ void PlayAudioStream(AudioStream s) { (void)s; }
 void PauseAudioStream(AudioStream s) { (void)s; }
 void ResumeAudioStream(AudioStream s) { (void)s; }
 void UpdateAudioStream(AudioStream s, const void *d, int fc) {
-    (void)d; (void)fc;
+    (void)s; (void)d; (void)fc;
     if (g_sub_state[0] && g_sub_state[1]) { g_sub_state[0] = 0; g_device_sub = 0; return; }
     if (g_sub_state[0]) g_sub_state[0] = 0;
     else if (g_sub_state[1]) g_sub_state[1] = 0;
