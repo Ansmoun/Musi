@@ -17,6 +17,86 @@ void stub_device_reset(void);
 void stub_device_consume(int subs);
 static void put16(FILE *f, unsigned v) { fwrite(&v, 1, 2, f); }
 
+static int failures = 0;
+
+#define CHECK(cond, msg) do { \
+    if (!(cond)) { printf("  FAIL: %s\n", msg); failures++; } \
+    else printf("  ok:   %s\n", msg); \
+} while (0)
+
+/* A/B de la cadena de decodificacion con un M4A minimo a una sample rate dada:
+ * el mismo archivo pasa por audio_decode (dr_mp3/dr_flac/vorbis fallan ->
+ * ffmpeg) y por la referencia directa de ffmpeg; ambos deben coincidir tras
+ * normalizar. Sin ffmpeg en PATH la prueba se omite (el build Android no la
+ * usa). Android suele mezclar a 48000 Hz: se prueba 44100 y 48000. */
+static void ab_m4a(int ar)
+{
+    char ruta[64], cmd[256];
+    snprintf(ruta, sizeof(ruta), "/tmp/musi_test_ab_%d.m4a", ar);
+    int hay_ffmpeg = 0;
+    FILE *v = popen("ffmpeg -version 2>/dev/null", "r");
+    if (v) { char linea[64]; hay_ffmpeg = fgets(linea, sizeof(linea), v) != NULL; pclose(v); }
+    if (!hay_ffmpeg) {
+        printf("  SKIP: ffmpeg no esta en PATH, A/B M4A %d Hz omitido\n", ar);
+        return;
+    }
+    snprintf(cmd, sizeof(cmd),
+             "ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=2 "
+             "-ac 2 -ar %d -c:a aac -b:a 128k %s", ar, ruta);
+    int rc = system(cmd);
+    char label[96];
+    snprintf(label, sizeof(label), "m4a minimo generado (2s, 440 Hz, %d Hz)", ar);
+    CHECK(rc == 0, label);
+
+    snprintf(cmd, sizeof(cmd),
+             "ffmpeg -v error -i %s -f s16le -acodec pcm_s16le -ac 2 -ar 44100 pipe:1",
+             ruta);
+    FILE *ref = popen(cmd, "r");
+    size_t nref = 0, cref = 1 << 16;
+    int16_t *bufref = malloc(cref);
+    if (ref) {
+        for (;;) {
+            if (nref + 4096 > cref) { cref *= 2; bufref = realloc(bufref, cref); }
+            size_t got = fread((uint8_t *)bufref + nref, 1, 4096, ref);
+            if (got == 0) break;
+            nref += got;
+        }
+        pclose(ref);
+    }
+    char err[256] = { 0 };
+    SongData *s = audio_decode(ruta, err, sizeof(err));
+    snprintf(label, sizeof(label), "m4a %d Hz decodificado por la cadena del juego", ar);
+    CHECK(s != NULL, label);
+    if (s && nref >= 4) {
+        long nframes_ref = (long)(nref / 4);
+        snprintf(label, sizeof(label), "m4a %d Hz: mismo numero de frames", ar);
+        CHECK(labs(s->frame_count - nframes_ref) <= 1, label);
+        /* normalizar ambos a pico 31133 como hace audio_decode */
+        int16_t p1 = 0, p2 = 0;
+        for (long i = 0; i < s->frame_count * 2; i++)
+            if (abs(s->samples[i]) > p1) p1 = (int16_t)abs(s->samples[i]);
+        for (size_t i = 0; i < nref / 2; i++)
+            if (abs(bufref[i]) > p2) p2 = (int16_t)abs(bufref[i]);
+        double g1 = p1 > 0 ? 31133.0 / p1 : 0, g2 = p2 > 0 ? 31133.0 / p2 : 0;
+        long ncmp = s->frame_count * 2 < (long)(nref / 2)
+                  ? s->frame_count * 2 : (long)(nref / 2);
+        double suma = 0;
+        for (long i = 0; i < ncmp; i++) {
+            double a = s->samples[i] * g1, b = bufref[i] * g2;
+            double d = a - b;
+            suma += d * d;
+        }
+        double rms = sqrt(suma / ncmp);
+        snprintf(label, sizeof(label),
+                 "m4a %d Hz: la cadena del juego coincide con ffmpeg (rms < 300)", ar);
+        CHECK(rms < 300.0, label);
+        printf("  info: rms A/B %d Hz = %.1f sobre %ld muestras\n", ar, rms, ncmp);
+    }
+    free(bufref);
+    if (s) song_data_free(s);
+    remove(ruta);
+}
+
 static void write_test_wav(const char *path, int seconds)
 {
     FILE *f = fopen(path, "wb");
@@ -40,12 +120,6 @@ static void write_test_wav(const char *path, int seconds)
 
 int main(void)
 {
-    int failures = 0;
-#define CHECK(cond, msg) do { \
-    if (!(cond)) { printf("  FAIL: %s\n", msg); failures++; } \
-    else printf("  ok:   %s\n", msg); \
-} while (0)
-
     printf("[test] audio decode + util\n");
 
     write_test_wav("/tmp/musi_test.wav", 4);
@@ -76,64 +150,8 @@ int main(void)
     }
     remove("/tmp/musi_test.wav");
 
-    /* A/B de la cadena de decodificacion con un M4A minimo: el mismo archivo
-     * pasa por audio_decode (dr_mp3/dr_flac/vorbis fallan -> ffmpeg) y por la
-     * referencia directa de ffmpeg; ambos deben coincidir tras normalizar.
-     * Sin ffmpeg en PATH la prueba se omite (el build Android no la usa). */
-    {
-        int hay_ffmpeg = 0;
-        FILE *v = popen("ffmpeg -version 2>/dev/null", "r");
-        if (v) { char linea[64]; hay_ffmpeg = fgets(linea, sizeof(linea), v) != NULL; pclose(v); }
-        if (!hay_ffmpeg) {
-            printf("  SKIP: ffmpeg no esta en PATH, A/B M4A omitido\n");
-        } else {
-            int rc = system("ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=2 "
-                            "-ac 2 -ar 44100 -c:a aac -b:a 128k /tmp/musi_test_ab.m4a");
-            CHECK(rc == 0, "m4a minimo generado (2s, 440 Hz)");
-            FILE *ref = popen("ffmpeg -v error -i /tmp/musi_test_ab.m4a "
-                              "-f s16le -acodec pcm_s16le -ac 2 -ar 44100 pipe:1", "r");
-            size_t nref = 0, cref = 1 << 16;
-            int16_t *bufref = malloc(cref);
-            if (ref) {
-                for (;;) {
-                    if (nref + 4096 > cref) { cref *= 2; bufref = realloc(bufref, cref); }
-                    size_t got = fread((uint8_t *)bufref + nref, 1, 4096, ref);
-                    if (got == 0) break;
-                    nref += got;
-                }
-                pclose(ref);
-            }
-            err[0] = 0;
-            s = audio_decode("/tmp/musi_test_ab.m4a", err, sizeof(err));
-            CHECK(s != NULL, "m4a decodificado por la cadena del juego");
-            if (s && nref >= 4) {
-                long nframes_ref = (long)(nref / 4);
-                CHECK(labs(s->frame_count - nframes_ref) <= 1, "mismo numero de frames");
-                /* normalizar ambos a pico 31133 como hace audio_decode */
-                int16_t p1 = 0, p2 = 0;
-                for (long i = 0; i < s->frame_count * 2; i++)
-                    if (abs(s->samples[i]) > p1) p1 = (int16_t)abs(s->samples[i]);
-                for (size_t i = 0; i < nref / 2; i++)
-                    if (abs(bufref[i]) > p2) p2 = (int16_t)abs(bufref[i]);
-                double g1 = p1 > 0 ? 31133.0 / p1 : 0, g2 = p2 > 0 ? 31133.0 / p2 : 0;
-                long ncmp = s->frame_count * 2 < (long)(nref / 2)
-                          ? s->frame_count * 2 : (long)(nref / 2);
-                double suma = 0;
-                for (long i = 0; i < ncmp; i++) {
-                    double a = s->samples[i] * g1, b = bufref[i] * g2;
-                    double d = a - b;
-                    suma += d * d;
-                }
-                double rms = sqrt(suma / ncmp);
-                CHECK(rms < 300.0, "m4a: la cadena del juego coincide con ffmpeg (rms < 300)");
-                printf("  info: rms A/B = %.1f sobre %ld muestras\n", rms, ncmp);
-            }
-            free(bufref);
-            if (s) song_data_free(s);
-            remove("/tmp/musi_test_ab.m4a");
-        }
-    }
-
+    ab_m4a(44100);
+    ab_m4a(48000);
 
     /* non-existent file must fail gracefully */
     s = audio_decode("/tmp/definitely_missing_file.wav", err, sizeof(err));
