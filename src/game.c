@@ -899,7 +899,7 @@ static void draw_hud(GameState *g)
                           (1.0f - expf(-12.0f * GetFrameTime()));
         if (g->score - g->score_shown < 1.0f) g->score_shown = (float)g->score;
         snprintf(buf, sizeof(buf), "%07d", (int)(g->score_shown + 0.5f));
-        text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 36) / 2), (int)side.y + 16, 36, RAYWHITE);
+        text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 36) / 2), (int)side.y + 16, 36, theme_get()->text);
         float acc = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 100.0f;
         snprintf(buf, sizeof(buf), "%.2f%%", acc);
         text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 20) / 2), (int)side.y + 62, 20,
@@ -921,7 +921,7 @@ static void draw_hud(GameState *g)
     } else {
         /* pantalla estrecha: puntuacion arriba a la derecha como antes */
         snprintf(buf, sizeof(buf), "%07d", g->score);
-        text_draw_role(TEXT_HUD, buf, w - 20 - text_measure_role(TEXT_HUD, buf, 30), 22, 30, RAYWHITE);
+        text_draw_role(TEXT_HUD, buf, w - 20 - text_measure_role(TEXT_HUD, buf, 30), 22, 30, theme_get()->text);
     }
 
     /* hito de combo (P5, Guitar Hero): flash de borde dorado al pasar por
@@ -975,7 +975,7 @@ static void draw_hud(GameState *g)
             snprintf(nb, sizeof(nb), "%d", n);
             int fs = 80;
             int tw = text_measure_role(TEXT_DISPLAY, nb, fs);
-            text_draw_role(TEXT_DISPLAY, nb, (int)(hw.x + hw.width / 2) - tw / 2, h / 2 - 60, fs, RAYWHITE);
+            text_draw_role(TEXT_DISPLAY, nb, (int)(hw.x + hw.width / 2) - tw / 2, h / 2 - 60, fs, theme_get()->text);
         }
     }
 }
@@ -1047,8 +1047,9 @@ static void draw_pause_overlay(GameState *g)
     int w = ui_w(), h = ui_h();
     DrawRectangle(0, 0, w, h, (Color){ 8, 8, 14, 190 });
     const char *title = "PAUSA";
+    const Theme *th = theme_get();
     int fs = 42;
-    text_draw(title, w / 2 - text_measure(title, fs) / 2, h / 2 - 140, fs, RAYWHITE);
+    text_draw(title, w / 2 - text_measure(title, fs) / 2, h / 2 - 140, fs, th->text);
 
     const char *items[3] = { "Continuar", "Reiniciar", "Salir al menu" };
     int prev_sel = g->pause_sel;
@@ -1060,18 +1061,21 @@ static void draw_pause_overlay(GameState *g)
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             g->pause_clicked = i + 1;
         }
-        Color fill = i == g->pause_sel ? (Color){ 150, 110, 255, 70 } : (Color){ 255, 255, 255, 12 };
-        DrawRectangleRounded(br, 0.35f, 10, fill);
-        DrawRectangleRoundedLinesEx(br, 0.35f, 10, i == g->pause_sel ? 2.0f : 1.2f,
-                                    i == g->pause_sel ? (Color){ 150, 110, 255, 255 }
-                                                      : (Color){ 150, 110, 255, 70 });
+        const Theme *th = theme_get();
+        Color fill = i == g->pause_sel ? th->panel_hi : (Color){ 255, 255, 255, 8 };
+        DrawRectangleRec(br, fill);
+        DrawRectangleLinesEx(br, 1.0f, th->border);
+        if (i == g->pause_sel) {
+            DrawRectangleRec((Rectangle){ br.x, br.y, 3, br.height }, th->accent);
+            DrawRectangleLinesEx(br, 1.2f, th->accent);
+        }
         int ifs = 24;
         int tw = text_measure(items[i], ifs);
         text_draw(items[i], w / 2 - tw / 2, (int)(br.y + br.height / 2) - ifs / 2, ifs,
-                  i == g->pause_sel ? RAYWHITE : (Color){ 190, 190, 210, 160 });
+                  i == g->pause_sel ? th->text : th->text_sub);
     }
     if (g->pause_sel != prev_sel) sfx_play(SFX_CLICK, 0.5f);
     const char *hint = "ESC continuar  |  +/- velocidad  |  1/2 offset  |  click o ENTER";
     int hw = text_measure(hint, 15);
-    text_draw(hint, w / 2 - hw / 2, h - 60, 15, (Color){ 170, 170, 200, 140 });
+    text_draw(hint, w / 2 - hw / 2, h - 60, 15, th->text_sub);
 }
