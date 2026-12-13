@@ -1865,16 +1865,38 @@ void app_frame(App *app)
     };
     static int last_screen = -1;
     static float fade = 1.0f;
+    static float trans_t = 1.0f;
     if ((int)app->screen != last_screen) {
         last_screen = (int)app->screen;
         fade = 1.0f;
+        trans_t = 0.0f;
         ui_keyboard_set(false);
         diag_step("pantalla=%s", names[last_screen] ? names[last_screen] : "?");
     }
     fade -= GetFrameTime() * 3.2f;
     if (fade < 0) fade = 0;
+    trans_t += GetFrameTime();
+
+    /* transicion coherente con el highway: la pantalla nueva "desciende" a su
+     * sitio (46 px con ease-out, 0.25 s) + fundido de entrada; el gameplay no
+     * se desplaza (la lectura de notas es intocable) */
+    float slide_off = 0.0f;
+    if (app->screen != SCR_GAME) {
+        float e = ease_out(trans_t / 0.25f);
+        slide_off = (1.0f - e) * 46.0f;
+    }
 
     menu_music_update(app);
+
+    bool sliding = slide_off > 0.5f;
+    if (sliding) {
+        /* limpiar FUERA del desplazamiento: la franja superior es fondo, no
+         * basura del frame anterior */
+        ClearBackground(BG_COL);
+        BeginMode2D((Camera2D){ .offset = { 0.0f, slide_off },
+                                .target = { 0.0f, 0.0f },
+                                .rotation = 0.0f, .zoom = 1.0f });
+    }
 
     switch (app->screen) {
     case SCR_TITLE:    draw_title(app); break;
@@ -1908,6 +1930,8 @@ void app_frame(App *app)
     }
     default: break;
     }
+    if (sliding) EndMode2D();
+
     if (app->screen != SCR_GAME && app->game) {
         game_free(app->game);
         app->game = NULL;
