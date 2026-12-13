@@ -43,8 +43,10 @@ instaladores.
 
 Variables de entorno para depurar sin tocar codigo:
 `MUSI_SCREEN=titulo|browser|opciones` (pantalla inicial), `MUSI_SHOT=/ruta.png`
-(captura a los 2 s), `MUSI_TONE=1` (tono de prueba del motor de audio) y
-`MUSI_NO_VSYNC=1`.
+(captura a los 2 s), `MUSI_TONE=1` (tono de prueba del motor de audio),
+`MUSI_NO_VSYNC=1` y `MUSI_FRAME_LOG=1` (registra todo frame que tarde mas de
+50 ms; con MUSI_DEBUG=1 van al log con marca de tiempo). `MUSI_INPUT_LOG=1`
+registra cada tecla recibida (en Android va siempre al log de arranque).
 
 ## Requisitos
 

@@ -1,6 +1,7 @@
 /* ui.c - screens and app flow */
 #include "ui.h"
 #include <raylib.h>
+#include "analyze_job.h"
 #include "compat.h"
 #include "text.h"
 #include "sfx.h"
@@ -516,6 +517,7 @@ void app_set_music_dir(App *app, const char *dir)
 
 void app_shutdown(App *app)
 {
+    analyze_job_shutdown();
     cover_unload(app);
     if (app->game) { game_free(app->game); app->game = NULL; }
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
@@ -1575,7 +1577,8 @@ static void draw_options(App *app)
 
 /* ------------------------------ analyze ------------------------------ */
 
-static void analyze_do(App *app)
+/* lanza el analisis en el worker (sin bloquear el frame) */
+static void analyze_start(App *app)
 {
     if (app->game) { game_free(app->game); app->game = NULL; }
     if (app->chart) { chart_free(app->chart); app->chart = NULL; }
@@ -1584,39 +1587,28 @@ static void analyze_do(App *app)
     int lanes = key_mode_lanes(app->config.key_mode);
     char *cache = chart_cache_path(app->current_song, app->config.difficulty, lanes,
                                    app->config.doubles, app->config.holds);
-    if (cache && FileExists(cache)) {
-        app->chart = chart_load(cache);
-        diag_step("chart desde cache: %d notas, bpm %.0f",
-                  app->chart ? app->chart->count : -1,
-                  app->chart ? app->chart->bpm : 0.0f);
-    }
-    if (!app->chart) {
-        app->song_data = audio_decode(app->current_song, app->analyze_err, sizeof(app->analyze_err));
-        if (!app->song_data) { free(cache); app->screen = SCR_ERROR; return; }
-        float *mono = song_data_mono_float(app->song_data);
-        app->chart = mono ? analysis_generate(mono, app->song_data->sample_rate,
-                                              app->song_data->frame_count,
-                                              app->config.difficulty, lanes,
-                                              app->config.doubles, app->config.holds)
-                          : NULL;
-        free(mono);
-        if (app->chart)
-            diag_step("analisis: %d notas, bpm %.0f, duracion %.1fs",
-                      app->chart->count, app->chart->bpm, app->chart->duration);
-        if (!app->chart) {
-            diag_step("analisis: 0 notas");
-            snprintf(app->analyze_err, sizeof(app->analyze_err),
-                     "No se detectaron notas en esta cancion");
-            free(cache);
-            app->screen = SCR_ERROR;
-            return;
-        }
-        if (cache) chart_save(app->chart, cache);
-    } else {
-        app->song_data = audio_decode(app->current_song, app->analyze_err, sizeof(app->analyze_err));
-        if (!app->song_data) { free(cache); app->screen = SCR_ERROR; return; }
-    }
+    app->analyze_started = analyze_job_start(app->current_song, cache,
+                                             app->config.difficulty, lanes,
+                                             app->config.doubles, app->config.holds);
     free(cache);
+}
+
+/* hilo principal: recibe SongData+Chart del worker y crea el juego (raylib) */
+static void analyze_finish(App *app, SongData *song, Chart *chart, const char *err)
+{
+    if (!song || !chart) {
+        if (song) { song_data_free(song); }
+        if (chart) { chart_free(chart); }
+        snprintf(app->analyze_err, sizeof(app->analyze_err), "%s",
+                 err && err[0] ? err : "No se pudo analizar la cancion");
+        app->screen = SCR_ERROR;
+        return;
+    }
+    app->song_data = song;
+    app->chart = chart;
+    diag_step("analisis: %d notas, bpm %.0f, duracion %.1fs",
+              app->chart->count, app->chart->bpm, app->chart->duration);
+
     char cover_path[720];
     cover_path[0] = 0;
     {
@@ -1649,10 +1641,12 @@ static void draw_analyze(App *app)
     center_text(d, h / 2 + 34, 24, ACCENT);
 
     if (!app->analyze_started) {
-        app->analyze_started = true;
+        analyze_start(app);
         return;
     }
-    analyze_do(app);
+    AnalyzeResult r;
+    if (analyze_job_poll(&r))
+        analyze_finish(app, r.song, r.chart, r.err);
 }
 
 /* ------------------------------ results ------------------------------ */
