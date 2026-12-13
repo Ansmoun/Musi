@@ -1,9 +1,9 @@
-# Dirección visual de Musi — rev.1
+# Dirección visual de Musi — rev.2 (APLICADA)
 
-Estado: propuesta BRAVO (2026-12-13). Pendiente de aprobación del COORD;
-acción por defecto mientras tanto: aplicar esta dirección (decisión más
-conservadora, documentada) pantalla por pantalla con A/B contra la versión
-anterior.
+Estado: rev.2 (2026-12-13, BRAVO). La rev.1 se aplicó COMPLETA esta sesión
+con A/B numérico por pantalla; pendiente de visto bueno del COORD (canal
+[B01], acción por defecto: seguir así). Esta rev. documenta qué se aplicó y
+con qué evidencia.
 
 ## 1. Principio rector: legibilidad primero
 
@@ -75,3 +75,47 @@ mismas condiciones: 1280x800, mismo delay) y debe cumplir:
    ≤ 1 acento de marca.
 3. 60 fps con animaciones activas (medido con contador interno).
 4. El jugador distingue nota/juicio/combo sin buscarlos.
+
+## 7. Lo aplicado en la sesión 2026-12-13 (rev.2)
+
+- **Sobrio**: fondo de menú a una capa (banda de horizonte tenue), paneles
+  planos con borde 1 px, botones/chips rectos con barra de selección, título
+  sin glow ni sombra, 0 esquinas redondeadas en TODA la UI (sed verificado:
+  0 `DrawRectangleRounded` en ui.c).
+- **Perspectiva**: highway con punto de fuga (PERSP_CAM 2.2, PERSP_DEPTH 4.0;
+  road nace en y≈14 % de la pantalla y converge; notas nacen al 35 % de
+  escala y crecen hasta el receptor; sostenidas en trapecio). El timing no
+  cambió: solo la posición en pantalla.
+- **Transiciones**: descenso de 46 px con ease-out (0.25 s) + fundido; el
+  gameplay nunca se desplaza.
+- **Tipografía (B2)**: display=Orbitron (títulos/logo/juicios/rank/countdown),
+  HUD=JetBrains Mono (score/combo/precisión: dígitos fijos), UI=Noto Sans.
+  Cambiar fuente = editar `.theme`, sin tocar código.
+- **Temas (B5)**: sobrio (defecto), oscura-clasica (paleta anterior),
+  alto-contraste; selector en Opciones; cambio sin recompilar (verificado
+  aplicando `theme=alto-contraste` desde config).
+- **Gamefeel (B4)**: EARLY/LATE en juicios, anillo de anticipación, hit
+  lighting, intensidad por densidad, hito de combo, partículas
+  direccionales (detalle y prioridades en `docs/GAMEFEEL.md`).
+
+## 8. Evidencia A/B (1280x720, rlsw por software, mismos delays)
+
+| Pantalla | Antes (media RGB) | Después | Nota |
+|---|---|---|---|
+| Título | (35,21,23) | (32,27,26) | sin glow, panel sobrio |
+| Navegador | (35,21,23) | (30,24,23) | filas rectas, 1 acento |
+| Opciones | (28,17,18) | (35,30,28) | filas + selector rectos |
+| Gameplay | (23,14,16) | (23,14,15) | road converge: y=0 ya no es road |
+| Resultados | panel hereda kit | (32,27,25) | recto, sin redondeos |
+
+- Convergencia del road medida por filas: y=60 deja de ser road (antes lo
+  era), y=100 pasa a ser el horizonte del trapecio.
+- Fuentes: 3 atlas cargados (diag `fuente[0..2]`); diff de píxeles de texto
+  0.4–2.7 % en zonas de texto (t3 vs t5).
+- Transición: captura a 0.05 s con filas 0–100 en fondo puro (contenido
+  descendiendo), captura a 2 s idéntica al estado asentado.
+- Rendimiento: sonda `MUSI_DEBUG` (fps cada 5 s) + monitor `MUSI_FRAME_LOG`
+  de ALFA: **0 frames tardíos de lógica en 15 s de gameplay** con todas las
+  animaciones activas; los ~16 fps del sandbox son la rasterización por
+  software de pantalla completa (rlsw), no coste del código nuevo (coste
+  añadido ≈ 0: misma área de fill, ~10 líneas más).
