@@ -1014,16 +1014,41 @@ static void draw_error_bar(const GameState *g)
 static void draw_game(GameState *g, float dt)
 {
     (void)dt;
+    /* P10: sacudida sutil al romper combo (solo presentacion; 3px, 0.18 s) */
+    static int   prev_combo = 0;
+    static float shake_t = 0.0f;
+    if (g->combo == 0 && prev_combo > 0) shake_t = 0.18f;
+    if (shake_t > 0.0f) shake_t -= GetFrameTime();
+    prev_combo = g->combo;
+
     draw_background(g);
     if (g->cfg.dim > 0.0f) {
         Color d = { 5, 4, 10, (unsigned char)(200.0f * g->cfg.dim) };
         DrawRectangle(0, 0, ui_w(), ui_h(), d);
     }
-    draw_highway(g->lanes);
-    draw_notes(g);
-    draw_receptors(g);
-    draw_anticipation(g);
-    draw_fx(g);
+    if (shake_t > 0.0f) {
+        float k = shake_t / 0.18f;
+        float dx = sinf((0.18f - shake_t) * 90.0f) * 3.0f * k;
+        BeginMode2D((Camera2D){ .offset = { dx, 0.0f },
+                                .target = { 0.0f, 0.0f },
+                                .rotation = 0.0f, .zoom = 1.0f });
+        draw_highway(g->lanes);
+        draw_notes(g);
+        draw_receptors(g);
+        draw_anticipation(g);
+        draw_fx(g);
+        EndMode2D();
+        Color ef = JUDG_COLOR[3];
+        ef.a = (unsigned char)(60 * k);
+        DrawRectangle(0, 0, ui_w(), 3, ef);
+        DrawRectangle(0, ui_h() - 3, ui_w(), 3, ef);
+    } else {
+        draw_highway(g->lanes);
+        draw_notes(g);
+        draw_receptors(g);
+        draw_anticipation(g);
+        draw_fx(g);
+    }
     draw_hud(g);
     draw_error_bar(g);
 
