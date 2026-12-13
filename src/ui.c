@@ -523,67 +523,15 @@ void app_shutdown(App *app)
 
 static void draw_menu_bg(float time)
 {
+    (void)time;
     int w = ui_w(), h = ui_h();
     ClearBackground(BG_COL);
 
-    /* resplandor superior */
-    Color glow = ACCENT;
-    glow.a = 30;
-    DRAW_CIRCLE_GRADIENT(w / 2, -80, 520.0f, glow, ((Color){ 15, 14, 23, 0 }));
-
-    /* notas flotantes de fondo */
-    for (int i = 0; i < 10; i++) {
-        float speed = 24.0f + (float)(i % 4) * 9.0f;
-        float x = fmodf(time * speed + (float)(i * 197), (float)(w + 160)) - 80.0f;
-        float y = (float)(i * 89 % h) + sinf(time * 0.7f + i) * 26.0f;
-        Color c = T_LANE(i);
-        c.a = 14;
-        Vector2 p1 = { x, y }, p2 = { x + 10, y + 34 };
-        if (i % 2) { p2 = (Vector2){ x + 34, y + 10 }; }
-        DrawRectanglePro((Rectangle){ p1.x, p1.y, fabsf(p2.x - p1.x) + 12,
-                                      fabsf(p2.y - p1.y) + 12 },
-                         (Vector2){ 0, 0 }, 0.0f, c);
-    }
-
-    /* rejilla tenue inferior */
-    for (int gx = 0; gx < w; gx += 64) {
-        Color gc = ACCENT;
-        gc.a = 8;
-        DrawLine(gx, h / 2, gx, h, gc);
-    }
-    for (int gy = h / 2; gy < h; gy += 64) {
-        Color gc = ACCENT;
-        gc.a = 8;
-        DrawLine(0, gy, w, gy, gc);
-    }
-}
-
-static void quad_corners(Rectangle r, float deg, Vector2 out[4])
-{
-    Vector2 c = { r.x + r.width / 2, r.y + r.height / 2 };
-    float s = sinf(deg * DEG2RAD), co = cosf(deg * DEG2RAD);
-    Vector2 pts[4] = {
-        { r.x, r.y }, { r.x + r.width, r.y },
-        { r.x + r.width, r.y + r.height }, { r.x, r.y + r.height }
-    };
-    for (int i = 0; i < 4; i++) {
-        float dx = pts[i].x - c.x, dy = pts[i].y - c.y;
-        out[i].x = c.x + dx * co - dy * s;
-        out[i].y = c.y + dx * s + dy * co;
-    }
-}
-
-static void fill_quad(const Vector2 *c, Color col)
-{
-    DrawTriangle(c[0], c[1], c[2], col);
-    DrawTriangle(c[0], c[2], c[1], col);
-    DrawTriangle(c[0], c[2], c[3], col);
-    DrawTriangle(c[0], c[3], c[2], col);
-}
-
-static void stroke_quad(const Vector2 *c, float th, Color col)
-{
-    for (int i = 0; i < 4; i++) DrawLineEx(c[i], c[(i + 1) % 4], th, col);
+    /* una sola capa: banda de horizonte muy tenue abajo (coherente con la
+     * perspectiva del highway), sin notas flotantes ni rejillas */
+    Color band = theme_get()->accent;
+    band.a = 10;
+    DrawRectangleGradientV(0, (int)(h * 0.55f), w, (int)(h * 0.45f), band, BG_COL);
 }
 
 static float ease_toward(float cur, float target, float dt, float speed)
@@ -613,22 +561,14 @@ static void text_marquee(const char *s, int x, int y, int fs, Color c, float max
 
 static void panel(Rectangle r, unsigned char alpha)
 {
-    const float tilt = 1.3f;   /* perspectiva sutil, todos los paneles igual */
-    Vector2 c[4];
-    quad_corners(r, tilt, c);
-    Vector2 sh[4];
-    for (int i = 0; i < 4; i++) { sh[i].x = c[i].x + 12; sh[i].y = c[i].y + 18; }
-    Color scol = { 0, 0, 0, (unsigned char)(alpha / 2) };
-    fill_quad(sh, scol);
+    /* sobrio: plano, esquinas rectas, borde 1 px, sin sombra desplazada */
     Color fc = PANEL_COL;
     fc.a = alpha;
-    fill_quad(c, fc);
-    stroke_quad(c, 1.4f, PANEL_BORDER);
-    Color hi = { 255, 255, 255, 24 };
-    DrawLineEx(c[0], c[1], 2.0f, hi);
-    Color edge = ACCENT_SOFT;
-    edge.a = 60;
-    DrawLineEx(c[3], c[0], 2.0f, edge);
+    DrawRectangleRec(r, fc);
+    Color bc = PANEL_BORDER;
+    DrawRectangleLinesEx(r, 1.0f, bc);
+    Color hi = { 255, 255, 255, 18 };
+    DrawLine((int)r.x, (int)r.y, (int)(r.x + r.width), (int)r.y, hi);
 }
 
 static bool ui_button(Rectangle r, const char *label, int fs, bool selected)
@@ -636,10 +576,13 @@ static bool ui_button(Rectangle r, const char *label, int fs, bool selected)
     Vector2 m = ui_mouse_virt();
     bool h = CheckCollisionPointRec(m, r);
     bool act = selected || h;
-    Color fill = act ? (Color){ 150, 110, 255, 64 } : PANEL_HI;
-    DrawRectangleRounded(r, 0.35f, 10, fill);
-    DrawRectangleRoundedLinesEx(r, 0.35f, 10, act ? 2.0f : 1.4f,
-                                act ? ACCENT : (Color){ 150, 110, 255, 70 });
+    Color fill = act ? theme_get()->panel_hi : (Color){ 255, 255, 255, 6 };
+    DrawRectangleRec(r, fill);
+    DrawRectangleLinesEx(r, 1.0f, act ? ACCENT : PANEL_BORDER);
+    if (act) { /* barra de seleccion a la izquierda, plana */
+        Color bar = ACCENT;
+        DrawRectangleRec((Rectangle){ r.x, r.y, 3.0f, r.height }, bar);
+    }
     int tw = text_measure(label, fs);
     text_draw(label, (int)(r.x + r.width / 2) - tw / 2,
               (int)(r.y + r.height / 2) - fs / 2, fs, act ? TEXT_MAIN : TEXT_SUB);
@@ -650,11 +593,10 @@ static bool ui_chip(Rectangle r, const char *label, bool active, int fs)
 {
     Vector2 m = ui_mouse_virt();
     bool h = CheckCollisionPointRec(m, r);
-    Color fill = active ? ACCENT_SOFT : PANEL_HI;
-    if (h) fill = (Color){ 150, 110, 255, 110 };
-    DrawRectangleRounded(r, 0.5f, 8, fill);
-    DrawRectangleRoundedLinesEx(r, 0.5f, 8, 1.4f,
-                                active ? ACCENT : (Color){ 150, 110, 255, 60 });
+    Color fill = active ? theme_get()->panel_hi : (Color){ 255, 255, 255, 6 };
+    if (h) fill = (Color){ 255, 255, 255, 14 };
+    DrawRectangleRec(r, fill);
+    DrawRectangleLinesEx(r, 1.0f, active ? ACCENT : PANEL_BORDER);
     int tw = text_measure(label, fs);
     text_draw(label, (int)(r.x + r.width / 2) - tw / 2,
               (int)(r.y + r.height / 2) - fs / 2, fs,
@@ -696,18 +638,11 @@ static void draw_title(App *app)
     const int mx = portrait ? 32 : 72;   /* margen izquierdo del menu */
     const int mw = portrait ? w - 64 : 360; /* ancho de los botones */
 
-    float pulse = 0.5f + 0.5f * sinf(app->title_time * 2.0f);
-    Color glow = ACCENT;
-    glow.a = (unsigned char)(26 + 26 * pulse);
-    DRAW_CIRCLE_GRADIENT(mx + 120, 120, portrait ? 260.0f : 300.0f, glow, ((Color){ 15, 14, 23, 0 }));
-
     int fs = 96;
     const char *name = "MUSI";
-    text_draw(name, mx + 5, 78, fs, (Color){ 0, 0, 0, 140 });
     text_draw(name, mx, 74, fs, TEXT_MAIN);
-    float bar_w = 110.0f + 50.0f * pulse;
-    DrawRectangle(mx, 182, (int)bar_w, 5, ACCENT);
-    text_draw("TU MUSICA, TU RITMO", mx, 202, 20, TEXT_MAIN);
+    DrawRectangle(mx, 182, 110, 4, ACCENT);
+    text_draw("TU MUSICA, TU RITMO", mx, 202, 18, TEXT_SUB);
 
     /* botones */
     const char *items[3] = { "JUGAR", "OPCIONES", "SALIR" };
@@ -755,7 +690,8 @@ static void draw_title(App *app)
             int ry = (int)rp.y + 88 + i * 44;
             Color rc = RANK_COLOR[top[i].rank];
             Rectangle rchip = { rx, ry, 44, 28 };
-            DrawRectangleRounded(rchip, 0.35f, 6, (Color){ 255, 255, 255, 14 });
+            DrawRectangleRec(rchip, (Color){ 255, 255, 255, 10 });
+            DrawRectangleLinesEx(rchip, 1.0f, PANEL_BORDER);
             int rw2 = text_measure(RANK_NAME[top[i].rank], 16);
             text_draw(RANK_NAME[top[i].rank], (int)(rchip.x + 22) - rw2 / 2,
                       (int)rchip.y + 6, 16, rc);
@@ -791,8 +727,7 @@ static void draw_title(App *app)
         ts_y = ease_toward(ts_y, tb.y, dt, 13);
         ts_x = ease_toward(ts_x, tb.x - 14, dt, 13);
         Rectangle frame = { ts_x, ts_y - 6, tb.width + 28, tb.height + 12 };
-        DrawRectangleRounded(frame, 0.3f, 10, (Color){ 150, 110, 255, 22 });
-        DrawRectangleRoundedLinesEx(frame, 0.3f, 10, 1.6f, ACCENT_SOFT);
+        DrawRectangleLinesEx(frame, 1.0f, ACCENT);
 
         int prev = app->title_sel;
         if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) app->title_sel = (app->title_sel + 2) % 3;
@@ -964,11 +899,11 @@ static void draw_browser(App *app)
      * cualquier otra parte (en escritorio, ui_keyboard_set es no-op) */
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         ui_keyboard_set(CheckCollisionPointRec(ui_mouse_virt(), search));
-    DrawRectangleRounded(search, 0.4f, 8,
-                         filter_active ? (Color){ 150, 110, 255, 55 }
-                                       : (Color){ 255, 255, 255, 22 });
-    DrawRectangleRoundedLinesEx(search, 0.4f, 8, filter_active ? 1.8f : 1.4f,
-                                filter_active ? ACCENT : (Color){ 150, 110, 255, 130 });
+    DrawRectangleRec(search,
+                     filter_active ? (Color){ 255, 255, 255, 16 }
+                                   : (Color){ 255, 255, 255, 8 });
+    DrawRectangleLinesEx(search, filter_active ? 1.8f : 1.4f,
+                                filter_active ? ACCENT : PANEL_BORDER);
     {
         char sb[96];
         snprintf(sb, sizeof(sb), "Buscar: %s_", app->filter);
@@ -1038,9 +973,9 @@ static void draw_browser(App *app)
         if (app->song_sel >= first && app->song_sel < first + visible) {
             bs_y = ease_toward(bs_y, brow.y, bdt, 14);
             bs_x = ease_toward(bs_x, brow.x, bdt, 14);
-            DrawRectangleRounded((Rectangle){ bs_x, bs_y, brow.width, brow.height }, 0.25f, 8,
-                                 (Color){ 150, 110, 255, 44 });
-            DrawRectangleRoundedLinesEx((Rectangle){ bs_x, bs_y, brow.width, brow.height }, 0.25f, 8,
+            DrawRectangleRec((Rectangle){ bs_x, bs_y, brow.width, brow.height },
+                             (Color){ 255, 255, 255, 10 });
+            DrawRectangleLinesEx((Rectangle){ bs_x, bs_y, brow.width, brow.height },
                                         1.5f, ACCENT_SOFT);
         }
 
@@ -1050,7 +985,7 @@ static void draw_browser(App *app)
             Rectangle row = { list.x + 10, (float)yy, list.width - 20, row_h - 8 };
             bool sel = i == app->song_sel;
             bool hov = CheckCollisionPointRec(m, row);
-            if (!sel && hov) DrawRectangleRounded(row, 0.25f, 8, (Color){ 255, 255, 255, 10 });
+            if (!sel && hov) DrawRectangleRec(row, (Color){ 255, 255, 255, 10 });
             /* franja de color */
             Rectangle stripe = { row.x + 6, row.y + 8, 5, row.height - 16 };
             Color sc = T_LANE(si);
@@ -1071,7 +1006,7 @@ static void draw_browser(App *app)
                 text_draw(sb, (int)(row.x + row.width - 76) - sw, (int)row.y + 8, 16, TEXT_SUB);
                 Color rc = RANK_COLOR[best->rank];
                 Rectangle rchip = { row.x + row.width - 62, row.y + 5, 48, 24 };
-                DrawRectangleRounded(rchip, 0.5f, 6, (Color){ 255, 255, 255, 14 });
+                DrawRectangleRec(rchip, (Color){ 255, 255, 255, 14 });
                 int rw = text_measure(RANK_NAME[best->rank], 15);
                 text_draw(RANK_NAME[best->rank], (int)(rchip.x + rchip.width / 2) - rw / 2,
                           (int)rchip.y + 5, 15, rc);
@@ -1096,7 +1031,7 @@ static void draw_browser(App *app)
         /* portada (izquierda, con margen para las esquinas del panel) */
         Texture2D *cov = cover_get(app, app->songs[csi]);
         Rectangle cov_box = { info.x + pad, info.y + 22, 118, 118 };
-        DrawRectangleRounded(cov_box, 0.08f, 6, (Color){ 0, 0, 0, 90 });
+        DrawRectangleRec(cov_box, (Color){ 0, 0, 0, 90 });
         if (cov) {
             float tw = (float)cov->width, th = (float)cov->height;
             float sc = tw > 0 && th > 0 ? fminf(cov_box.width / tw, cov_box.height / th) : 1.0f;
@@ -1108,7 +1043,7 @@ static void draw_browser(App *app)
                              (int)cov_box.width, (int)cov_box.height);
             DrawTexturePro(*cov, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
             EndScissorMode();
-            DrawRectangleRoundedLinesEx(cov_box, 0.08f, 6, 1.4f, PANEL_BORDER);
+            DrawRectangleLinesEx(cov_box, 1.4f, PANEL_BORDER);
         } else {
             const char *ph = "♪";
             int pw = text_measure(ph, 40);
@@ -1153,14 +1088,14 @@ static void draw_browser(App *app)
         float bar_w = info.width - pad * 2;
         text_draw("NIVEL", ix, (int)bar_y - 16, 12, TEXT_MAIN);
         Rectangle track = { ix, bar_y, bar_w, 10 };
-        DrawRectangleRounded(track, 0.5f, 4, (Color){ 255, 255, 255, 16 });
+        DrawRectangleRec(track, (Color){ 255, 255, 255, 16 });
         if (level > 0) {
             float frac = clamp01f(level / 10.0f);
             Rectangle fillr = { ix, bar_y, bar_w * frac, 10 };
             Color lc = level > 6.5f ? (Color){ 255, 110, 130, 255 }
                      : level > 3.5f ? (Color){ 255, 205, 110, 255 }
                                     : (Color){ 130, 235, 160, 255 };
-            DrawRectangleRounded(fillr, 0.5f, 4, lc);
+            DrawRectangleRec(fillr, lc);
         }
         if (level > 0) {
             snprintf(line, sizeof(line), "%.1f / 10", level);
@@ -1178,7 +1113,7 @@ static void draw_browser(App *app)
             text_draw(line, ix, by + 34, 28, GOLD_COL);
             Color rc = RANK_COLOR[best->rank];
             Rectangle rchip = { (int)(info.x + info.width - pad) - 52, by + 32, 52, 30 };
-            DrawRectangleRounded(rchip, 0.35f, 6, (Color){ 255, 255, 255, 14 });
+            DrawRectangleRec(rchip, (Color){ 255, 255, 255, 14 });
             int rw = text_measure(RANK_NAME[best->rank], 17);
             text_draw(RANK_NAME[best->rank], (int)(rchip.x + 26) - rw / 2,
                       (int)rchip.y + 6, 17, rc);
@@ -1247,7 +1182,7 @@ static void draw_songinfo(App *app)
         Texture2D *cov = cover_get(app, song);
         float cov_side = portrait ? lp.height - 56 : lp.width - 80;
         Rectangle cov_box = { lp.x + 40, lp.y + 28, cov_side, cov_side };
-        DrawRectangleRounded(cov_box, 0.06f, 8, (Color){ 0, 0, 0, 90 });
+        DrawRectangleRec(cov_box, (Color){ 0, 0, 0, 90 });
         if (cov) {
             float tw = (float)cov->width, th = (float)cov->height;
             float sc = tw > 0 && th > 0 ? fminf(cov_box.width / tw, cov_box.height / th) : 1.0f;
@@ -1265,7 +1200,7 @@ static void draw_songinfo(App *app)
             text_draw(ph, (int)(cov_box.x + cov_box.width / 2) - pw / 2,
                       (int)(cov_box.y + cov_box.height / 2) - 17, 34, PANEL_BORDER);
         }
-        DrawRectangleRoundedLinesEx(cov_box, 0.06f, 8, 1.4f, PANEL_BORDER);
+        DrawRectangleLinesEx(cov_box, 1.4f, PANEL_BORDER);
 
         char nm[400];
         snprintf(nm, sizeof(nm), "%s", GetFileName(song));
@@ -1413,8 +1348,8 @@ static void draw_options(App *app)
         center_text("DIRECTORIO DE MUSICA", (int)d.y + 26, 22, TEXT_MAIN);
         center_text("Se escanea la carpeta y sus subcarpetas.", (int)d.y + 58, 15, TEXT_SUB);
         Rectangle box = { d.x + 30, d.y + 86, d.width - 60, 46 };
-        DrawRectangleRounded(box, 0.3f, 8, (Color){ 255, 255, 255, 14 });
-        DrawRectangleRoundedLinesEx(box, 0.3f, 8, 1.6f, ACCENT_SOFT);
+        DrawRectangleRec(box, (Color){ 255, 255, 255, 14 });
+        DrawRectangleLinesEx(box, 1.6f, ACCENT_SOFT);
         char shown[514];
         snprintf(shown, sizeof(shown), "%s_", dir_buf);
         text_draw(shown, (int)box.x + 14, (int)box.y + 12, 19, TEXT_MAIN);
@@ -1593,8 +1528,8 @@ static void draw_options(App *app)
         os_y = ease_toward(os_y, tr.y, odt, 13);
         os_x = ease_toward(os_x, tr.x - 10, odt, 13);
         Rectangle of_ = { os_x, os_y - 4, tr.width + 20, tr.height + 8 };
-        DrawRectangleRounded(of_, 0.22f, 10, (Color){ 150, 110, 255, 18 });
-        DrawRectangleRoundedLinesEx(of_, 0.22f, 10, 1.6f, ACCENT_SOFT);
+        DrawRectangleRec(of_, (Color){ 150, 110, 255, 18 });
+        DrawRectangleLinesEx(of_, 1.6f, ACCENT_SOFT);
     }
 
     for (int i = 0; i < rows; i++) {
@@ -1797,8 +1732,8 @@ static void draw_results(App *app)
                                 (float)bw2 + 36, (float)bfs + 10 };
             Color bg = bc;
             bg.a = (unsigned char)(40 * bc.a / 255);
-            DrawRectangleRounded(badge, 0.5f, 8, bg);
-            DrawRectangleRoundedLinesEx(badge, 0.5f, 8, 2.0f, bc);
+            DrawRectangleRec(badge, bg);
+            DrawRectangleLinesEx(badge, 2.0f, bc);
             text_draw(label, w / 2 - bw2 / 2, 430 - bfs / 2, bfs, bc);
         }
     }
