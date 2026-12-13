@@ -3,6 +3,7 @@
 #include "text.h"
 #include "sfx.h"
 #include "diag.h"
+#include "platform_input.h"
 #include <raylib.h>
 
 #include <stdio.h>
@@ -206,6 +207,7 @@ int main(int argc, char **argv)
         BeginDrawing();
         app_frame(&app);
         EndDrawing();
+        input_diag_frame();
         if (!shot_done && GetTime() >= shot_at) {
             TakeScreenshot(shot);
             diag_step("captura guardada en %s", shot);
