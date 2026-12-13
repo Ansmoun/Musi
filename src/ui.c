@@ -789,7 +789,7 @@ static void draw_title(App *app)
         }
     }
 
-    text_draw("v1.2", mx, h - 22, 12, (Color){ 120, 118, 140, 160 });
+    text_draw("v1.2", mx, h - 22, 12, TEXT_SUB);
 }
 
 /* ------------------------------ browser ------------------------------ */
