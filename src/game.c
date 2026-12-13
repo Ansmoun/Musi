@@ -861,7 +861,7 @@ static void draw_fx(const GameState *g)
     }
 }
 
-static void draw_hud(const GameState *g)
+static void draw_hud(GameState *g)
 {
     int w = ui_w(), h = ui_h();
 
