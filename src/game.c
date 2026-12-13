@@ -223,12 +223,14 @@ static void fill_quad2(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color col)
 static void spawn_hit_fx(GameState *g, int lane, Color color)
 {
     float x = lane_center_x(lane, g->lanes), y = receptor_y();
+    /* P6 (Beat Saber): partículas sesgadas hacia afuera del carril golpeado */
+    float dir = (float)(lane - (g->lanes - 1) / 2.0f) * (g->lanes > 1 ? 90.0f : 0.0f);
     for (int i = 0; i < 14 && g->particle_count < MAX_PARTICLES; i++) {
         Particle *p = &g->particles[g->particle_count++];
         float ang = ((float)(rand() % 360)) * DEG2RAD;
         float spd = 130.0f + (float)(rand() % 260);
         p->pos = (Vector2){ x, y };
-        p->vel = (Vector2){ cosf(ang) * spd, sinf(ang) * spd - 150.0f };
+        p->vel = (Vector2){ cosf(ang) * spd + dir, sinf(ang) * spd - 150.0f };
         p->max_life = p->life = 0.4f + (float)(rand() % 30) / 100.0f;
         p->size = 3.0f + (float)(rand() % 4);
         p->color = color;
