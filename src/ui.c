@@ -155,6 +155,12 @@ static void center_text(const char *s, int y, int size, Color c)
     text_draw(s, ui_w() / 2 - text_measure(s, size) / 2, y, size, c);
 }
 
+static void center_text_role(const char *s, int y, int size, TextRole role, Color c)
+{
+    text_draw_role(role, s, ui_w() / 2 - text_measure_role(role, s, size) / 2,
+                   y, size, c);
+}
+
 static float clamp01f(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
 static float ease_out(float t)
@@ -493,6 +499,7 @@ void app_init(App *app)
     scores_init();
     diag_step("app_init: puntuaciones");
     theme_init(app->config.theme);
+    text_reload();
     load_music_dir(app);
     diag_step("app_init: %d canciones en %s", app->song_count, app->config.music_dir);
     menu_music_load(app);
@@ -640,7 +647,7 @@ static void draw_title(App *app)
 
     int fs = 96;
     const char *name = "MUSI";
-    text_draw(name, mx, 74, fs, TEXT_MAIN);
+    text_draw_role(TEXT_DISPLAY, name, mx, 74, fs, TEXT_MAIN);
     DrawRectangle(mx, 182, 110, 4, ACCENT);
     text_draw("TU MUSICA, TU RITMO", mx, 202, 18, TEXT_SUB);
 
@@ -1474,6 +1481,7 @@ static void draw_options(App *app)
             int ni = n > 0 ? ((cur < 0 ? 0 : cur) + left + n) % n : -1;
             if (ni >= 0 && (cur < 0 || strcmp(names[ni], cur_name))) {
                 theme_set(names[ni]);
+                text_reload();
                 snprintf(app->config.theme, sizeof(app->config.theme), "%s", names[ni]);
                 changed = true;
             }
@@ -1483,7 +1491,7 @@ static void draw_options(App *app)
     }
     if (changed) sfx_play(SFX_CLICK, 0.8f);
 
-    center_text("OPCIONES", 44, 30, TEXT_MAIN);
+    center_text_role("OPCIONES", 44, 30, TEXT_DISPLAY, TEXT_MAIN);
 
     const char *names[R_COUNT] = {
         "Velocidad", "Dificultad", "Modo de teclas", "Directorio",
@@ -1691,14 +1699,14 @@ static void draw_results(App *app)
     if (fs < 10) fs = 10;
     Color rc = RANK_COLOR[rank];
     rc.a = (unsigned char)(255 * clamp01f(t / 0.25f));
-    int rw = text_measure(RANK_NAME[rank], fs);
-    text_draw(RANK_NAME[rank], w / 2 - rw / 2, 288 - fs / 2, fs, rc);
+    int rw = text_measure_role(TEXT_DISPLAY, RANK_NAME[rank], fs);
+    text_draw_role(TEXT_DISPLAY, RANK_NAME[rank], w / 2 - rw / 2, 288 - fs / 2, fs, rc);
 
     /* score con count-up */
     float sp = ease_out(t / 1.1f);
     char buf[128];
     snprintf(buf, sizeof(buf), "%d", (int)(app->result.score * sp));
-    center_text(buf, 316, 46, TEXT_MAIN);
+    center_text_role(buf, 316, 46, TEXT_HUD, TEXT_MAIN);
     if (app->new_best && t > 0.6f) {
         float blink = 0.6f + 0.4f * sinf(t * 6.0f);
         Color nb = GOLD_COL;
@@ -1727,14 +1735,14 @@ static void draw_results(App *app)
             bc.a = (unsigned char)(255 * clamp01f((t - 0.8f) / 0.2f));
             const char *label = ap ? "ALL PERFECT" : "FULL COMBO";
             int bfs = (int)(22 * pop);
-            int bw2 = text_measure(label, bfs);
+            int bw2 = text_measure_role(TEXT_DISPLAY, label, bfs);
             Rectangle badge = { (float)w / 2 - bw2 / 2 - 18, 430 - bfs / 2 - 4,
                                 (float)bw2 + 36, (float)bfs + 10 };
             Color bg = bc;
             bg.a = (unsigned char)(40 * bc.a / 255);
             DrawRectangleRec(badge, bg);
             DrawRectangleLinesEx(badge, 2.0f, bc);
-            text_draw(label, w / 2 - bw2 / 2, 430 - bfs / 2, bfs, bc);
+            text_draw_role(TEXT_DISPLAY, label, w / 2 - bw2 / 2, 430 - bfs / 2, bfs, bc);
         }
     }
 

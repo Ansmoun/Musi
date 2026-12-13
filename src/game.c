@@ -839,10 +839,10 @@ static void draw_hud(const GameState *g)
 
         /* puntuacion + precision */
         snprintf(buf, sizeof(buf), "%07d", g->score);
-        text_draw(buf, (int)(cx - text_measure(buf, 36) / 2), (int)side.y + 16, 36, RAYWHITE);
+        text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 36) / 2), (int)side.y + 16, 36, RAYWHITE);
         float acc = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 100.0f;
         snprintf(buf, sizeof(buf), "%.2f%%", acc);
-        text_draw(buf, (int)(cx - text_measure(buf, 20) / 2), (int)side.y + 62, 20,
+        text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 20) / 2), (int)side.y + 62, 20,
                   (Color){ 200, 200, 220, 210 });
 
         /* combo: centro del panel, con pop */
@@ -850,7 +850,7 @@ static void draw_hud(const GameState *g)
             float pop = 1.0f + 0.25f * g->combo_pop;
             snprintf(buf, sizeof(buf), "%d", g->combo);
             int fs = (int)(52 * pop);
-            text_draw(buf, (int)(cx - text_measure(buf, fs) / 2),
+            text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, fs) / 2),
                       (int)side.y + (int)side.height / 2 - fs, fs,
                       (Color){ 255, 255, 255, 215 });
             const char *cl = "COMBO";
@@ -861,7 +861,7 @@ static void draw_hud(const GameState *g)
     } else {
         /* pantalla estrecha: puntuacion arriba a la derecha como antes */
         snprintf(buf, sizeof(buf), "%07d", g->score);
-        text_draw(buf, w - 20 - text_measure(buf, 30), 22, 30, RAYWHITE);
+        text_draw_role(TEXT_HUD, buf, w - 20 - text_measure_role(TEXT_HUD, buf, 30), 22, 30, RAYWHITE);
     }
 
     /* juicio: cerca de los receptores, centrado en la carretera */
@@ -870,8 +870,8 @@ static void draw_hud(const GameState *g)
         Color c = JUDG_COLOR[g->last_judg];
         c.a = (unsigned char)(255 * a);
         int fs = 30;
-        int tw = text_measure(JUDG_NAME[g->last_judg], fs);
-        text_draw(JUDG_NAME[g->last_judg], (int)(hw.x + hw.width / 2) - tw / 2,
+        int tw = text_measure_role(TEXT_DISPLAY, JUDG_NAME[g->last_judg], fs);
+        text_draw_role(TEXT_DISPLAY, JUDG_NAME[g->last_judg], (int)(hw.x + hw.width / 2) - tw / 2,
                   (int)receptor_y() - 150, fs, c);
     }
 
@@ -883,8 +883,8 @@ static void draw_hud(const GameState *g)
             char nb[8];
             snprintf(nb, sizeof(nb), "%d", n);
             int fs = 80;
-            int tw = text_measure(nb, fs);
-            text_draw(nb, (int)(hw.x + hw.width / 2) - tw / 2, h / 2 - 60, fs, RAYWHITE);
+            int tw = text_measure_role(TEXT_DISPLAY, nb, fs);
+            text_draw_role(TEXT_DISPLAY, nb, (int)(hw.x + hw.width / 2) - tw / 2, h / 2 - 60, fs, RAYWHITE);
         }
     }
 }

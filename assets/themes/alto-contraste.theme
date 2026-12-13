@@ -18,3 +18,6 @@ judg_perfect = #8FFFD8
 judg_great = #8FBCFF
 judg_good = #FFD07A
 judg_miss = #FF8A92
+font_display = assets/orbitron.ttf
+font_hud = assets/fonts/JetBrainsMono-Regular.ttf
+font_ui = assets/fonts/JetBrainsMono-Regular.ttf

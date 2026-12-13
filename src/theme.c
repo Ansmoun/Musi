@@ -119,10 +119,14 @@ static bool theme_load_file(Theme *t, const char *name)
 void theme_init(const char *name)
 {
     theme_builtin(&g_theme);
-    if (name && name[0] && theme_load_file(&g_theme, name))
-        diag_step("tema: %s (assets/themes)", name);
+    bool ok = false;
+    if (name && name[0])
+        ok = theme_load_file(&g_theme, name);
     else
-        diag_step("tema: sobrio (compilado)%s", name && name[0] ? ", pedido no encontrado" : "");
+        ok = theme_load_file(&g_theme, "sobrio");   /* default del disco (incluye fuentes) */
+    if (!ok) snprintf(g_theme.name, sizeof(g_theme.name), "sobrio");
+    diag_step("tema: %s%s", g_theme.name,
+              ok ? " (assets/themes)" : " (compilado; pedido no encontrado)");
     g_loaded = true;
 }
 
