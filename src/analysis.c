@@ -32,13 +32,19 @@ typedef struct {
     float *cos, *sin; /* twiddle tables per stage size */
 } Fft;
 
+static void fft_free(Fft *f);
+
 static Fft *fft_new(int size)
 {
     Fft *f = calloc(1, sizeof(Fft));
+    if (!f) return NULL;
     f->size = size;
     f->re = malloc(sizeof(float) * size);
     f->im = malloc(sizeof(float) * size);
     f->rev = malloc(sizeof(int) * size);
+    f->cos = malloc(sizeof(float) * size / 2);
+    f->sin = malloc(sizeof(float) * size / 2);
+    if (!f->re || !f->im || !f->rev || !f->cos || !f->sin) { fft_free(f); return NULL; }
     int bits = 0;
     while ((1 << bits) < size) bits++;
     for (int i = 0; i < size; i++) {
@@ -46,8 +52,6 @@ static Fft *fft_new(int size)
         for (int b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
         f->rev[i] = r;
     }
-    f->cos = malloc(sizeof(float) * size / 2);
-    f->sin = malloc(sizeof(float) * size / 2);
     for (int i = 0; i < size / 2; i++) {
         f->cos[i] = cosf(-2.0f * (float)M_PI * i / size);
         f->sin[i] = sinf(-2.0f * (float)M_PI * i / size);
@@ -90,6 +94,7 @@ static void fft_free(Fft *f)
 static float *hann_window(int size)
 {
     float *w = malloc(sizeof(float) * size);
+    if (!w) return NULL;
     for (int i = 0; i < size; i++)
         w[i] = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * i / (size - 1)));
     return w;
@@ -136,7 +141,7 @@ static Onsets *detect_onsets(const float *mono, int sample_rate, long frame_coun
     Fft *fft = fft_new(FFT_SIZE);
     float *win = hann_window(FFT_SIZE);
     long nframes = frame_count > FFT_SIZE ? (frame_count - FFT_SIZE) / HOP : 0;
-    if (nframes < 8) { fft_free(fft); free(win); return NULL; }
+    if (nframes < 8 || !fft || !win) { fft_free(fft); free(win); return NULL; }
 
     float *frame = malloc(sizeof(float) * FFT_SIZE);
     float *prev  = calloc(BINS, sizeof(float));
@@ -144,6 +149,11 @@ static Onsets *detect_onsets(const float *mono, int sample_rate, long frame_coun
     float *bass  = calloc(nframes, sizeof(float));
     float *mid   = calloc(nframes, sizeof(float));
     float *high  = calloc(nframes, sizeof(float));
+    if (!frame || !prev || !flux || !bass || !mid || !high) {
+        free(frame); free(prev); free(flux); free(bass); free(mid); free(high);
+        fft_free(fft); free(win);
+        return NULL;
+    }
 
     /* band bin edges for a 44100 Hz signal */
     int bin_bass_end = (int)(180.0f  * FFT_SIZE / sample_rate);
@@ -275,6 +285,7 @@ static float estimate_bpm(const float *mono, int sample_rate, long frame_count)
 
     /* cheap energy envelope at HOP resolution */
     float *env = calloc(nframes, sizeof(float));
+    if (!env) return 120.0f;
     for (long n = 0; n < nframes; n++) {
         float acc = 0.0f;
         for (int j = 0; j < HOP; j++) acc += mono[n * HOP + j] * mono[n * HOP + j];
@@ -436,6 +447,7 @@ static void add_doubles(Chart *c, int lanes)
     float thr = 0.0f;
     {
         float *s = malloc(sizeof(float) * (size_t)c->count);
+        if (!s) return;
         for (int i = 0; i < c->count; i++) s[i] = c->notes[i].strength;
         qsort(s, (size_t)c->count, sizeof(float), cmp_float);
         thr = s[(int)(c->count * 0.70f)];
@@ -562,7 +574,9 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
     assign_lanes(o, lanes);
 
     Chart *c = calloc(1, sizeof(Chart));
+    if (!c) { onsets_free(o); free(pulse); return NULL; }
     c->notes = malloc(sizeof(ChartNote) * (o->count > 0 ? o->count : 1));
+    if (!c->notes) { free(c); onsets_free(o); free(pulse); return NULL; }
     float last_time = -10.0f;
     int last_lane = -1;
     for (int i = 0; i < o->count; i++) {
@@ -636,6 +650,7 @@ Chart *chart_load(const char *path)
         fclose(f); return NULL;
     }
     Chart *c = calloc(1, sizeof(Chart));
+    if (!c) { fclose(f); return NULL; }
     char key[32];
     while (fscanf(f, "%31s", key) == 1) {
         if (!strcmp(key, "bpm")) fscanf(f, "%f", &c->bpm);
@@ -645,6 +660,7 @@ Chart *chart_load(const char *path)
         else if (!strcmp(key, "pulse")) {
             fscanf(f, "%d", &c->pulse_count);
             c->pulse = malloc(sizeof(float) * (c->pulse_count > 0 ? c->pulse_count : 1));
+            if (!c->pulse) { chart_free(c); fclose(f); return NULL; }
             for (int i = 0; i < c->pulse_count; i++) fscanf(f, "%f", &c->pulse[i]);
         }
         else if (!strcmp(key, "notes")) {
@@ -652,6 +668,7 @@ Chart *chart_load(const char *path)
             if (fscanf(f, "%d", &n) != 1 || n <= 0 || n > 1000000) { chart_free(c); fclose(f); return NULL; }
             c->count = n;
             c->notes = malloc(sizeof(ChartNote) * (size_t)n);
+            if (!c->notes) { chart_free(c); fclose(f); return NULL; }
             for (int i = 0; i < c->count; i++) {
                 c->notes[i].duration = 0.0f;
                 if (fscanf(f, "%f %d %f", &c->notes[i].time, &c->notes[i].lane,
