@@ -581,8 +581,20 @@ static void draw_background(const GameState *g)
     float pulse = pulse_at(g, g->song_time);
     draw_cover_bg(g, pulse);
     float w = (float)ui_w(), h = (float)ui_h();
-    float rad = 240.0f + pulse * 180.0f;
-    Color glow = { 90, 60, 160, (unsigned char)(36 + pulse * 50) };
+
+    /* intensidad por densidad (P4, Guitar Hero): el glow de fondo crece con
+     * la cantidad de notas en los 2 s siguientes; los picos del chart se
+     * sienten antes de llegar */
+    int dens = 0;
+    for (int i = g->next_note; i < g->chart->count; i++) {
+        if (g->chart->notes[i].time - g->song_time > 2.0) break;
+        dens++;
+    }
+    float inten = dens / 8.0f;
+    if (inten > 1.0f) inten = 1.0f;
+
+    float rad = (240.0f + pulse * 180.0f) * (0.75f + 0.35f * inten);
+    Color glow = { 90, 60, 160, (unsigned char)((30 + pulse * 50) * (0.6f + 0.4f * inten)) };
     DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, ((Color){ 16, 15, 24, 0 }));
 
     for (int l = 0; l < g->lanes; l++) {
@@ -904,6 +916,19 @@ static void draw_hud(const GameState *g)
         /* pantalla estrecha: puntuacion arriba a la derecha como antes */
         snprintf(buf, sizeof(buf), "%07d", g->score);
         text_draw_role(TEXT_HUD, buf, w - 20 - text_measure_role(TEXT_HUD, buf, 30), 22, 30, RAYWHITE);
+    }
+
+    /* hito de combo (P5, Guitar Hero): flash de borde dorado al pasar por
+     * multiplos de 50 (el pop grande ya viene de combo_pop >= 1.8) */
+    if (g->combo > 0 && g->combo % 50 == 0 && g->combo_pop > 1.2f) {
+        float a = (g->combo_pop - 1.2f) / 0.8f;
+        Color fc = theme_get()->gold;
+        fc.a = (unsigned char)(90 * a);
+        int th = 3;
+        DrawRectangle(0, 0, w, th, fc);
+        DrawRectangle(0, h - th, w, th, fc);
+        DrawRectangle(0, 0, th, h, fc);
+        DrawRectangle(w - th, 0, th, h, fc);
     }
 
     /* juicio: cerca de los receptores, centrado en la carretera; con marca
