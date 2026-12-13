@@ -82,6 +82,7 @@ struct GameState {
     float     travel_time;
 
     int       score;
+    float     score_shown;   /* score animado en el HUD (solo presentacion) */
     double    acc_weight;
     int       judged;
     int       combo, max_combo;
@@ -893,8 +894,11 @@ static void draw_hud(const GameState *g)
                    (Vector2){ side.x, side.y + side.height }, 2.0f,
                    (Color){ 150, 110, 255, 60 });
 
-        /* puntuacion + precision */
-        snprintf(buf, sizeof(buf), "%07d", g->score);
+        /* puntuacion + precision (score con count-up suave) */
+        g->score_shown += ((float)g->score - g->score_shown) *
+                          (1.0f - expf(-12.0f * GetFrameTime()));
+        if (g->score - g->score_shown < 1.0f) g->score_shown = (float)g->score;
+        snprintf(buf, sizeof(buf), "%07d", (int)(g->score_shown + 0.5f));
         text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 36) / 2), (int)side.y + 16, 36, RAYWHITE);
         float acc = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 100.0f;
         snprintf(buf, sizeof(buf), "%.2f%%", acc);

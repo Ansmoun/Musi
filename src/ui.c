@@ -1740,12 +1740,10 @@ static void draw_results(App *app)
         }
     }
 
-    /* barras de juicio */
+    /* barras de juicio (colores del tema activo) */
     const char *names[4] = { "PERFECT", "GREAT", "GOOD", "MISS" };
-    Color cols[4] = {
-        { 120, 255, 210, 255 }, { 110, 185, 255, 255 },
-        { 255, 205, 110, 255 }, { 255, 95, 110, 255 }
-    };
+    Color cols[4];
+    for (int i = 0; i < 4; i++) cols[i] = theme_get()->judg[i];
     int total = 0;
     for (int i = 0; i < 4; i++) total += app->result.counts[i];
     float bp = ease_out((t - 0.25f) / 0.7f);
