@@ -47,6 +47,10 @@ Variables de entorno para depurar sin tocar codigo:
 `MUSI_NO_VSYNC=1` y `MUSI_FRAME_LOG=1` (registra todo frame que tarde mas de
 50 ms; con MUSI_DEBUG=1 van al log con marca de tiempo). `MUSI_INPUT_LOG=1`
 registra cada tecla recibida (en Android va siempre al log de arranque).
+`MUSI_SHOT` acepta rutas relativas al directorio del juego.
+
+Documentación técnica: [benchmark del generador de charts](docs/benchmark-generador.md),
+[diagnóstico del decodificador M4A en Android](docs/diagnostico-m4a-android.md).
 
 ## Requisitos
 
@@ -61,6 +65,7 @@ registra cada tecla recibida (en Android va siempre al log de arranque).
 ```bash
 make            # binario en build/musi
 make test       # tests de análisis, decodificación y persistencia
+make bench      # benchmark del generador de charts (docs/benchmark-generador.md)
 ```
 
 Si raylib no está instalada en el sistema y la compilaste en su propio directorio
