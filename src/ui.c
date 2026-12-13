@@ -1367,7 +1367,7 @@ static void draw_options(App *app)
         text_draw(shown, (int)box.x + 14, (int)box.y + 12, 19, TEXT_MAIN);
         if (dir_invalid)
             center_text("La ruta no existe o no es un directorio", (int)d.y + 150, 15,
-                        (Color){ 255, 120, 130, 255 });
+                        theme_get()->judg[3]);
         center_text("[ENTER] aplicar   -   [ESC] cancelar", (int)d.y + 182, 15, TEXT_SUB);
         return;
     }
@@ -1541,8 +1541,8 @@ static void draw_options(App *app)
         os_y = ease_toward(os_y, tr.y, odt, 13);
         os_x = ease_toward(os_x, tr.x - 10, odt, 13);
         Rectangle of_ = { os_x, os_y - 4, tr.width + 20, tr.height + 8 };
-        DrawRectangleRec(of_, (Color){ 150, 110, 255, 18 });
-        DrawRectangleLinesEx(of_, 1.6f, ACCENT_SOFT);
+        DrawRectangleRec(of_, theme_get()->panel_hi);
+        DrawRectangleLinesEx(of_, 1.2f, ACCENT_SOFT);
     }
 
     for (int i = 0; i < rows; i++) {
@@ -1728,7 +1728,7 @@ static void draw_results(App *app)
         bool ap = fc && good == 0;
         if (fc && t > 0.8f) {
             float pop = 1.0f + 0.18f * ease_out((t - 0.8f) / 0.25f);
-            Color bc = ap ? (Color){ 120, 255, 210, 255 } : GOLD_COL;
+            Color bc = ap ? theme_get()->judg[0] : GOLD_COL;
             bc.a = (unsigned char)(255 * clamp01f((t - 0.8f) / 0.2f));
             const char *label = ap ? "ALL PERFECT" : "FULL COMBO";
             int bfs = (int)(22 * pop);
