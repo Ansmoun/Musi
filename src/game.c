@@ -632,6 +632,33 @@ static void draw_highway(int lanes)
                (Color){ 150, 110, 255, 90 });
 }
 
+/* anillo de anticipacion (P2, estilo Project Diva): se contrae sobre el
+ * receptor en el carril de la nota mas proxima; solo el tramo final, para
+ * no ensuciar la lectura */
+static void draw_anticipation(const GameState *g)
+{
+    float ry = receptor_y();
+    for (int l = 0; l < g->lanes; l++) {
+        for (int i = g->next_note; i < g->chart->count; i++) {
+            const ChartNote *n = &g->chart->notes[i];
+            if (n->time - g->song_time > g->travel_time + 0.2) break;
+            if (g->note_judged[i] || n->lane % g->lanes != l) continue;
+            double dtn = n->time - g->song_time;
+            if (dtn < -0.02) continue;
+            float u = 1.0f - (float)(dtn / g->travel_time);
+            if (u < 0.55f) break;
+            float t = (u - 0.55f) / 0.45f;
+            float lw = lane_width(g->lanes);
+            float x = lane_center_x(l, g->lanes);
+            float rad = (lw / 2.0f) * (1.0f - 0.62f * t) * 1.35f;
+            Color c = LANE_COLOR[l];
+            c.a = (unsigned char)(70 * t);
+            DrawCircleLines((int)x, (int)ry, rad, c);
+            break;
+        }
+    }
+}
+
 static void draw_receptors(const GameState *g)
 {
     int mode = g->cfg.key_mode;
@@ -664,6 +691,21 @@ static void draw_receptors(const GameState *g)
             Color c = JUDG_COLOR[0];
             c.a = (unsigned char)(160 * (1.0f - t));
             DrawCircleLines((int)x, (int)y, rad, c);
+        }
+
+        /* hit lighting (P3): columna iluminada de abajo hacia arriba durante
+         * el flash de golpe */
+        if (flash || held) {
+            float a = flash > held ? flash : held;
+            if (a > 1.0f) a = 1.0f;
+            Color lc = base;
+            lc.a = (unsigned char)(60 * a);
+            Rectangle r = highway_rect();
+            float hlit = (float)ui_h() * 0.55f * a;
+            DrawRectangleGradientV((int)(x - lw / 2 + 4),
+                                   (int)(r.y + r.height - hlit),
+                                   (int)(lw - 8), (int)hlit,
+                                   (Color){ 0, 0, 0, 0 }, lc);
         }
     }
 }
@@ -864,7 +906,9 @@ static void draw_hud(const GameState *g)
         text_draw_role(TEXT_HUD, buf, w - 20 - text_measure_role(TEXT_HUD, buf, 30), 22, 30, RAYWHITE);
     }
 
-    /* juicio: cerca de los receptores, centrado en la carretera */
+    /* juicio: cerca de los receptores, centrado en la carretera; con marca
+     * de precision EARLY/LATE (P1) leida del ultimo delta registrado en
+     * err_hist (sin tocar la logica de golpeo) */
     if (g->judge_timer > 0 && g->last_judg != JUDG_NONE) {
         float a = g->judge_timer / 0.8f;
         Color c = JUDG_COLOR[g->last_judg];
@@ -873,6 +917,22 @@ static void draw_hud(const GameState *g)
         int tw = text_measure_role(TEXT_DISPLAY, JUDG_NAME[g->last_judg], fs);
         text_draw_role(TEXT_DISPLAY, JUDG_NAME[g->last_judg], (int)(hw.x + hw.width / 2) - tw / 2,
                   (int)receptor_y() - 150, fs, c);
+        if (g->last_judg == JUDG_GREAT || g->last_judg == JUDG_GOOD) {
+            if (g->err_count > 0) {
+                int idx = (g->err_head - 1 + 24) % 24;
+                float d = g->err_hist[idx];
+                if (fabsf(d) > 0.03f) {
+                    const char *tag = d < 0 ? "EARLY" : "LATE";
+                    int tfs = 15;
+                    int ttw = text_measure_role(TEXT_HUD, tag, tfs);
+                    Color tc = c;
+                    tc.a = (unsigned char)(200 * a);
+                    text_draw_role(TEXT_HUD, tag,
+                                   (int)(hw.x + hw.width / 2) - ttw / 2,
+                                   (int)receptor_y() - 112, tfs, tc);
+                }
+            }
+        }
     }
 
     /* countdown centrado en la carretera */
@@ -930,6 +990,7 @@ static void draw_game(GameState *g, float dt)
     draw_highway(g->lanes);
     draw_notes(g);
     draw_receptors(g);
+    draw_anticipation(g);
     draw_fx(g);
     draw_hud(g);
     draw_error_bar(g);
