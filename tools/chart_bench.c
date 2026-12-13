@@ -321,10 +321,42 @@ int main(int argc, char **argv)
             }
             chart_free(c);
         }
+
+        /* variantes sin cubrir: 5 carriles, dobles y sostenidas (EXPT) */
+        printf("\nvariantes EXPT (pista real %s):\n", nom);
+        struct { const char *nom; int lanes; bool doubles; bool holds; } VAR[] = {
+            { "5 carriles",        5, false, false },
+            { "4 carriles+dobles", 4, true,  false },
+            { "4 carriles+holds",  4, false, true  },
+        };
+        for (size_t v = 0; v < sizeof(VAR) / sizeof(VAR[0]); v++) {
+            Chart *c = analysis_generate(mono, s->sample_rate, s->frame_count,
+                                         DIFF_EXPERT, VAR[v].lanes,
+                                         VAR[v].doubles, VAR[v].holds);
+            if (!c) { printf("%-28s %-7s SIN CHART\n", VAR[v].nom, "EXPT"); fallos++; continue; }
+            int lanes_ok = 1;
+            double gmin = 1e9;
+            for (int i = 0; i < c->count; i++) {
+                if (c->notes[i].lane < 0 || c->notes[i].lane >= VAR[v].lanes) lanes_ok = 0;
+                if (i > 0) {
+                    double dt2 = c->notes[i].time - c->notes[i - 1].time;
+                    if (dt2 > 1e-4 && dt2 < gmin) gmin = dt2;
+                }
+            }
+            char label[96];
+            snprintf(label, sizeof(label), "%s: carriles validos (lanes=%d%s%s)",
+                     VAR[v].nom, VAR[v].lanes, VAR[v].doubles ? ", dobles" : "",
+                     VAR[v].holds ? ", holds" : "");
+            if (!lanes_ok) { printf("  FAIL: %s\n", label); fallos++; }
+            else printf("  ok:   %s (notas %d, gap_min %.1f ms)\n",
+                        label, c->count, gmin < 1e8 ? gmin * 1000.0 : 0.0);
+            chart_free(c);
+        }
+
         free(mono);
         song_data_free(s);
     } else {
-        printf("demo.wav no disponible (%s): omitida\n", err);
+        printf("%s no disponible (%s): omitida\n", demo, err);
     }
 
     /* jugabilidad de carriles en EXPERT */
