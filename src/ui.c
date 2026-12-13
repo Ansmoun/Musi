@@ -1068,7 +1068,7 @@ static void draw_browser(App *app)
         float name_max = (float)(info.x + info.width - pad) - (float)tx;
         char nm[448];
         snprintf(nm, sizeof(nm), "%s", GetFileName(app->songs[csi]));
-        text_marquee(nm, tx, (int)info.y + 24, 17, TEXT_MAIN, name_max);
+        text_marquee(nm, tx, (int)info.y + 22, 21, TEXT_MAIN, name_max);
 
         int notes = 0; float bpm = 0, dur = 0;
         bool has = chart_stats(app->songs[csi], app->config.difficulty, lanes,
