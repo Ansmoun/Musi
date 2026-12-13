@@ -1,0 +1,24 @@
+# Musi - tema "mono": variante monoespaciada total (demostracion de que el
+# sistema de fuentes por rol es data-driven, B2): JetBrains en los tres roles,
+# paleta grafito con un solo acento ambar. Sobrio, sin colorines.
+bg = #101214
+panel = #181B1EF2
+panel_hi = #FFFFFF0C
+border = #3A3F47D2
+text = #E6E8EA
+text_sub = #9AA0A6
+accent = #E0B45E
+accent_soft = #E0B45E46
+gold = #E0B45E
+lane0 = #C8CDD8
+lane1 = #A8B0BC
+lane2 = #88919E
+lane3 = #E0B45E
+lane4 = #6E7681
+judg_perfect = #EDEFF2
+judg_great = #C8CDD8
+judg_good = #E0B45E
+judg_miss = #B8545C
+font_display = assets/fonts/JetBrainsMono-Regular.ttf
+font_hud = assets/fonts/JetBrainsMono-Regular.ttf
+font_ui = assets/fonts/JetBrainsMono-Regular.ttf

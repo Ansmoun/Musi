@@ -1,0 +1,24 @@
+# Musi - tema "claro": superficie luminosa para entornos con mucha luz.
+# Misma estructura sobria que el tema por defecto (docs/DIRECCION-VISUAL.md);
+# invierte figura/fondo y mantiene carriles distinguibles por tono, no por brillo.
+bg = #EFEDE7
+panel = #FFFFFFEE
+panel_hi = #1A1B2010
+border = #565A64B8
+text = #1A1B20
+text_sub = #565A64
+accent = #2E3440
+accent_soft = #2E344040
+gold = #8A6A1F
+lane0 = #5B4AA8
+lane1 = #2E6FA8
+lane2 = #9A7A2A
+lane3 = #A84A6A
+lane4 = #3A8A5A
+judg_perfect = #1F7A62
+judg_great = #2E5A8A
+judg_good = #8A6A1F
+judg_miss = #A83A46
+font_display = assets/orbitron.ttf
+font_hud = assets/fonts/JetBrainsMono-Regular.ttf
+font_ui = assets/fonts/NotoSans-Regular.ttf
