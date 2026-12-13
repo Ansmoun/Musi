@@ -1,0 +1,20 @@
+# Musi - tema "oscura clasica": la paleta violeta/azul anterior a la
+# remodelacion (2026-12-13), conservada como alternativa.
+bg = #0F0E17
+panel = #1A1828EB
+panel_hi = #FFFFFF0C
+border = #7E74C446
+text = #ECEAF6
+text_sub = #A09DB6
+accent = #966EFF
+accent_soft = #966EFF50
+gold = #FFD764
+lane0 = #966EFF
+lane1 = #50C8FF
+lane2 = #FFDC82
+lane3 = #FF6EBE
+lane4 = #82EBA0
+judg_perfect = #78FFD2
+judg_great = #6EB9FF
+judg_good = #FFCD6E
+judg_miss = #FF5F6E

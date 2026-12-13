@@ -8,6 +8,7 @@
 #include "diag.h"
 #include "imgload.h"
 #include "platform_input.h"
+#include "theme.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -17,22 +18,17 @@
 #include <string.h>
 #include <time.h>
 
-/* ------------------------------ design tokens ------------------------------ */
-static const Color BG_COL       = { 15, 14, 23, 255 };
-static const Color PANEL_COL    = { 26, 24, 40, 235 };
-static const Color PANEL_HI     = { 255, 255, 255, 12 };
-static const Color PANEL_BORDER = { 126, 116, 196, 70 };
-static const Color ACCENT       = { 150, 110, 255, 255 };
-static const Color ACCENT_SOFT  = { 150, 110, 255, 80 };
-static const Color ACCENT2      = { 80, 200, 255, 255 };
-static const Color TEXT_MAIN    = { 236, 234, 246, 255 };
-static const Color TEXT_SUB     = { 160, 157, 182, 255 };
-static const Color GOLD_COL         = { 255, 215, 100, 255 };
-
-static const Color STRIPE[5] = {
-    { 150, 110, 255, 255 }, { 80, 200, 255, 255 }, { 255, 220, 130, 255 },
-    { 255, 110, 190, 255 }, { 130, 235, 160, 255 }
-};
+/* ------------------------------ design tokens (tema activo) ------------------------------ */
+#define BG_COL       (theme_get()->bg)
+#define PANEL_COL    (theme_get()->panel)
+#define PANEL_HI     (theme_get()->panel_hi)
+#define PANEL_BORDER (theme_get()->border)
+#define ACCENT       (theme_get()->accent)
+#define ACCENT_SOFT  (theme_get()->accent_soft)
+#define TEXT_MAIN    (theme_get()->text)
+#define TEXT_SUB     (theme_get()->text_sub)
+#define GOLD_COL     (theme_get()->gold)
+#define T_LANE(i)    (theme_get()->lane[(i) % THEME_MAX_LANES])
 
 static const char *RANK_NAME[6] = { "SS", "S", "A", "B", "C", "D" };
 static const Color RANK_COLOR[6] = {
@@ -496,6 +492,7 @@ void app_init(App *app)
               app->config.music_dir, app->config.volume, app->config.offset_ms);
     scores_init();
     diag_step("app_init: puntuaciones");
+    theme_init(app->config.theme);
     load_music_dir(app);
     diag_step("app_init: %d canciones en %s", app->song_count, app->config.music_dir);
     menu_music_load(app);
@@ -539,7 +536,7 @@ static void draw_menu_bg(float time)
         float speed = 24.0f + (float)(i % 4) * 9.0f;
         float x = fmodf(time * speed + (float)(i * 197), (float)(w + 160)) - 80.0f;
         float y = (float)(i * 89 % h) + sinf(time * 0.7f + i) * 26.0f;
-        Color c = STRIPE[i % 5];
+        Color c = T_LANE(i);
         c.a = 14;
         Vector2 p1 = { x, y }, p2 = { x + 10, y + 34 };
         if (i % 2) { p2 = (Vector2){ x + 34, y + 10 }; }
@@ -710,7 +707,7 @@ static void draw_title(App *app)
     text_draw(name, mx, 74, fs, TEXT_MAIN);
     float bar_w = 110.0f + 50.0f * pulse;
     DrawRectangle(mx, 182, (int)bar_w, 5, ACCENT);
-    text_draw("TU MUSICA, TU RITMO", mx, 202, 20, ACCENT2);
+    text_draw("TU MUSICA, TU RITMO", mx, 202, 20, TEXT_MAIN);
 
     /* botones */
     const char *items[3] = { "JUGAR", "OPCIONES", "SALIR" };
@@ -726,7 +723,7 @@ static void draw_title(App *app)
     panel(rp, 205);
     {
         int rx = (int)rp.x + 26;
-        text_draw("MEJORES PUNTAJES", rx, (int)rp.y + 20, 16, ACCENT2);
+        text_draw("MEJORES PUNTAJES", rx, (int)rp.y + 20, 16, TEXT_MAIN);
         /* stats y top cacheados: recalcularlos por frame (O(canciones x records)
          * de strncmp) daba trabones de audio en menus en equipos modestos */
         static long c_total_plays = 0;
@@ -976,7 +973,7 @@ static void draw_browser(App *app)
         char sb[96];
         snprintf(sb, sizeof(sb), "Buscar: %s_", app->filter);
         text_draw(sb, (int)search.x + 14, (int)search.y + 10, 16,
-                  filter_active ? ACCENT2 : TEXT_SUB);
+                  filter_active ? TEXT_MAIN : TEXT_SUB);
     }
 
     static const char *mode_names[3] = { "TODAS", "JUGADAS", "NUEVAS" };
@@ -1056,7 +1053,7 @@ static void draw_browser(App *app)
             if (!sel && hov) DrawRectangleRounded(row, 0.25f, 8, (Color){ 255, 255, 255, 10 });
             /* franja de color */
             Rectangle stripe = { row.x + 6, row.y + 8, 5, row.height - 16 };
-            Color sc = STRIPE[si % 5];
+            Color sc = T_LANE(si);
             sc.a = sel ? 255 : 120;
             DrawRectangleRec(stripe, sc);
             /* record */
@@ -1154,7 +1151,7 @@ static void draw_browser(App *app)
         /* barra de nivel bajo la portada */
         float bar_y = cov_box.y + cov_box.height + 18;
         float bar_w = info.width - pad * 2;
-        text_draw("NIVEL", ix, (int)bar_y - 16, 12, ACCENT2);
+        text_draw("NIVEL", ix, (int)bar_y - 16, 12, TEXT_MAIN);
         Rectangle track = { ix, bar_y, bar_w, 10 };
         DrawRectangleRounded(track, 0.5f, 4, (Color){ 255, 255, 255, 16 });
         if (level > 0) {
@@ -1175,7 +1172,7 @@ static void draw_browser(App *app)
         int plays = scores_plays_total(app->songs[csi]);
         int by = (int)bar_y + 44;
         DrawLine(ix, by, (int)(info.x + info.width - pad), by, PANEL_BORDER);
-        text_draw("MEJOR MARCA", ix, by + 12, 14, ACCENT2);
+        text_draw("MEJOR MARCA", ix, by + 12, 14, TEXT_MAIN);
         if (best) {
             snprintf(line, sizeof(line), "%d", best->score);
             text_draw(line, ix, by + 34, 28, GOLD_COL);
@@ -1294,7 +1291,7 @@ static void draw_songinfo(App *app)
         if (has) {
             int mm = (int)dur / 60, ss = (int)dur % 60;
             snprintf(line, sizeof(line), "BPM %.0f   -   %d:%02d", bpm, mm, ss);
-            text_draw(line, rx, ry, 19, ACCENT2);
+            text_draw(line, rx, ry, 19, TEXT_MAIN);
             ry += 34;
             snprintf(line, sizeof(line), "%d notas (estimadas)", notes);
             text_draw(line, rx, ry, 16, TEXT_SUB);
@@ -1309,7 +1306,7 @@ static void draw_songinfo(App *app)
         int plays = scores_plays_total(song);
         DrawLine(rx, ry + 6, (int)(rp.x + rp.width - 28), ry + 6, PANEL_BORDER);
         ry += 22;
-        text_draw("MEJOR MARCA (dificultad seleccionada)", rx, ry, 14, ACCENT2);
+        text_draw("MEJOR MARCA (dificultad seleccionada)", rx, ry, 14, TEXT_MAIN);
         ry += 28;
         if (best) {
             snprintf(line, sizeof(line), "%d", best->score);
@@ -1328,7 +1325,7 @@ static void draw_songinfo(App *app)
         ry += 20;
 
         /* dificultad */
-        text_draw("DIFICULTAD  (LEFT/RIGHT)", rx, ry, 13, ACCENT2);
+        text_draw("DIFICULTAD  (LEFT/RIGHT)", rx, ry, 13, TEXT_MAIN);
         ry += 26;
         float pill_w = 110, gap = 8;
         for (int i = 0; i < DIFF_COUNT; i++) {
@@ -1340,7 +1337,7 @@ static void draw_songinfo(App *app)
         ry += 52;
 
         /* estilo del chart */
-        text_draw("ESTILO DEL CHART", rx, ry, 13, ACCENT2);
+        text_draw("ESTILO DEL CHART", rx, ry, 13, TEXT_MAIN);
         ry += 26;
         Rectangle bd = { (float)rx, ry - 2, 210, 34 };
         if (ui_chip(bd, app->config.doubles ? "Tabs dobles: SI" : "Tabs dobles: NO",
@@ -1428,8 +1425,8 @@ static void draw_options(App *app)
         return;
     }
 
-    /* filas: JUEGO (0-3) AUDIO (4-6) VISUAL (7) */
-    enum { R_SPEED, R_DIFF, R_KEYS, R_DIR, R_MUSIC, R_SFX, R_OFFSET, R_DIM, R_COUNT };
+    /* filas: JUEGO (0-3) AUDIO (4-6) VISUAL (7-8) */
+    enum { R_SPEED, R_DIFF, R_KEYS, R_DIR, R_MUSIC, R_SFX, R_OFFSET, R_DIM, R_THEME, R_COUNT };
     const int rows = R_COUNT;
     static int sel = 0;
     if (sel >= rows) sel = 0;
@@ -1455,7 +1452,7 @@ static void draw_options(App *app)
     {
         int y = y0;
         const char *sections[3] = { "JUEGO", "AUDIO", "VISUAL" };
-        int sec_rows[3] = { 4, 3, 1 };
+        int sec_rows[3] = { 4, 3, 2 };
         int idx = 0;
         for (int s = 0; s < 3; s++) {
             y += hdr_h - 22; /* espacio + titulo compacto */
@@ -1532,6 +1529,21 @@ static void draw_options(App *app)
             if (nv != app->config.dim) { app->config.dim = nv; changed = true; }
             break;
         }
+        case R_THEME: {
+            char names[16][THEME_NAME_MAX];
+            int n = theme_available(names, 16);
+            int cur = -1;
+            const char *cur_name = theme_current_name();
+            for (int i = 0; i < n; i++)
+                if (!strcmp(names[i], cur_name)) { cur = i; break; }
+            int ni = n > 0 ? ((cur < 0 ? 0 : cur) + left + n) % n : -1;
+            if (ni >= 0 && (cur < 0 || strcmp(names[ni], cur_name))) {
+                theme_set(names[ni]);
+                snprintf(app->config.theme, sizeof(app->config.theme), "%s", names[ni]);
+                changed = true;
+            }
+            break;
+        }
         }
     }
     if (changed) sfx_play(SFX_CLICK, 0.8f);
@@ -1540,7 +1552,7 @@ static void draw_options(App *app)
 
     const char *names[R_COUNT] = {
         "Velocidad", "Dificultad", "Modo de teclas", "Directorio",
-        "Musica", "Efectos", "Offset de audio", "Oscurecer fondo"
+        "Musica", "Efectos", "Offset de audio", "Oscurecer fondo", "Tema"
     };
     char vals[R_COUNT][96];
     snprintf(vals[R_SPEED], 96, "%d", app->config.scroll_speed);
@@ -1556,6 +1568,7 @@ static void draw_options(App *app)
     snprintf(vals[R_SFX], 96, "%d%%", (int)(app->config.sfx_volume * 100));
     snprintf(vals[R_OFFSET], 96, "%+d ms", app->config.offset_ms);
     snprintf(vals[R_DIM], 96, "%d%%", (int)(app->config.dim * 100));
+    snprintf(vals[R_THEME], 96, "%s", theme_current_name());
 
     const char *help[R_COUNT] = {
         "rapidez de caida de las notas",
@@ -1565,7 +1578,8 @@ static void draw_options(App *app)
         "volumen de la musica",
         "volumen de clicks y juicios",
         "mas alto = notas tarde (si te suena adelantado, subelo)",
-        " atenua el fondo durante la partida"
+        " atenua el fondo durante la partida",
+        "tema visual (assets/themes, sin recompilar)"
     };
 
     /* caja deslizante de seleccion */
@@ -1609,7 +1623,7 @@ static void draw_options(App *app)
                     : i == R_SFX   ? app->config.sfx_volume
                                    : app->config.dim;
             DrawRectangle(w / 2 - 290, y + 44, 460, 5, (Color){ 255, 255, 255, 22 });
-            DrawRectangle(w / 2 - 290, y + 44, (int)(460 * v), 5, i == R_DIM ? ACCENT2 : ACCENT);
+            DrawRectangle(w / 2 - 290, y + 44, (int)(460 * v), 5, i == R_DIM ? TEXT_MAIN : ACCENT);
         }
     }
 

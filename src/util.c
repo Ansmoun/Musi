@@ -151,6 +151,7 @@ void config_load(Config *c)
         else if (!strcmp(key, "dim"))           c->dim = (float)atof(val);
         else if (!strcmp(key, "doubles"))       c->doubles = atoi(val);
         else if (!strcmp(key, "holds"))         c->holds = atoi(val);
+        else if (!strcmp(key, "theme"))         snprintf(c->theme, sizeof(c->theme), "%s", val);
         else if (!strcmp(key, "music_dir"))     snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
     }
     fclose(f);
@@ -206,6 +207,7 @@ void config_save(const Config *c)
     fprintf(f, "dim=%g\n", c->dim);
     fprintf(f, "doubles=%d\n", c->doubles);
     fprintf(f, "holds=%d\n", c->holds);
+    fprintf(f, "theme=%s\n", c->theme);
     fprintf(f, "music_dir=%s\n", c->music_dir);
     fclose(f);
     free(dir);

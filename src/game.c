@@ -6,6 +6,7 @@
 #include "sfx.h"
 #include "imgload.h"
 #include "platform_input.h"
+#include "theme.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -24,20 +25,9 @@
 
 static const float JUDG_WEIGHT[4] = { 1.0f, 0.66f, 0.33f, 0.0f };
 static const char *JUDG_NAME[4]   = { "PERFECT", "GREAT", "GOOD", "MISS" };
-static const Color JUDG_COLOR[4]  = {
-    { 120, 255, 210, 255 },
-    { 110, 185, 255, 255 },
-    { 255, 205, 110, 255 },
-    { 255,  95, 110, 255 }
-};
-static const Color GOLD_FX = { 255, 215, 100, 255 };
-static const Color LANE_COLOR[MAX_LANES] = {
-    { 150, 110, 255, 255 },
-    {  80, 200, 255, 255 },
-    { 255, 220, 130, 255 },
-    { 255, 110, 190, 255 },
-    { 130, 235, 160, 255 }
-};
+#define JUDG_COLOR ((const Color *)theme_get()->judg)
+#define GOLD_FX (theme_get()->gold)
+#define LANE_COLOR ((const Color *)theme_get()->lane)
 /* mapas de teclas por modo (indice = cfg->key_mode): 3K, 4K, 5K */
 static const int KEYMAP_PRIMARY[3][MAX_LANES] = {
     { KEY_D, KEY_F, KEY_J, -1, -1 },
