@@ -119,3 +119,29 @@ mismas condiciones: 1280x800, mismo delay) y debe cumplir:
   animaciones activas; los ~16 fps del sandbox son la rasterización por
   software de pantalla completa (rlsw), no coste del código nuevo (coste
   añadido ≈ 0: misma área de fill, ~10 líneas más).
+
+## 9. rev.3 — cierre de coherencia y temas adicionales (2026-12-13)
+
+- **Coherencia total de color**: no queda ningún color heredado del layout
+  antiguo en las pantallas de menú; overlay de pausa y caja deslizante de
+  opciones usan `panel_hi`/`accent`/`border`/`text`/`text_sub` del tema
+  activo, y los estados de error/éxito usan `judg_miss`/`judg[0]`. El HUD
+  (score, countdown, anticipación) usa `text` del tema.
+- **B5 ampliada**: dos temas alternativos más, data-driven (sin tocar código,
+  enumerados en runtime por `theme_available`): `claro` (superficie luminosa
+  #EFEDE7, texto #1A1B20, para luz ambiente; carriles distinguibles por tono)
+  y `mono` (JetBrains en los tres roles, demostración de cambio de fuente por
+  tema: la misma línea de hints mide 187 px con Noto vs 279 px con JetBrains).
+  Total: 5 temas (sobrio, oscura-clasica, alto-contraste, claro, mono).
+- **Verificación de pausa/juego**: highway, HUD y pausa renderizan con el
+  tema activo; suite 4/4 verde, 0 frames tardíos de lógica en 15 s con
+  `MUSI_FRAME_LOG` (los ~16 fps medidos son el rasterizador por software
+  rlsw, no coste del código).
+- **Nota de metodología (evidencia)**: las capturas `MUSI_SHOT` de rlsw en
+  este sandbox salen volteadas verticalmente (y_real = 719 - y_captura) y con
+  los canales R/B intercambiados (probado con patrones asimétricos: un rect
+  rojo arriba-izquierda aparece abajo-izquierda en azul). El render del juego
+  es correcto: una vez deshecho el flip, barra de nivel, filas, chips y textos
+  están exactamente en las coordenadas del código (p. ej. barra de nivel
+  y=290..300 = y=420..427 en la captura cruda). Las comparaciones A/B de este
+  documento siguen válidas (ambos lados con el mismo artefacto).
