@@ -580,7 +580,7 @@ static void draw_cover_bg(const GameState *g, float pulse)
 
 static void draw_background(const GameState *g)
 {
-    ClearBackground((Color){ 16, 15, 24, 255 });
+    ClearBackground(theme_get()->bg);
     float pulse = pulse_at(g, g->song_time);
     draw_cover_bg(g, pulse);
     float w = (float)ui_w(), h = (float)ui_h();
@@ -597,8 +597,11 @@ static void draw_background(const GameState *g)
     if (inten > 1.0f) inten = 1.0f;
 
     float rad = (240.0f + pulse * 180.0f) * (0.75f + 0.35f * inten);
-    Color glow = { 90, 60, 160, (unsigned char)((30 + pulse * 50) * (0.6f + 0.4f * inten)) };
-    DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, ((Color){ 16, 15, 24, 0 }));
+    Color glow = theme_get()->accent;
+    glow.a = (unsigned char)((30 + pulse * 50) * (0.6f + 0.4f * inten));
+    Color glow_end = theme_get()->bg;
+    glow_end.a = 0;
+    DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, glow_end);
 
     for (int l = 0; l < g->lanes; l++) {
         Rectangle r = highway_rect();
