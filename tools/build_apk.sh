@@ -40,13 +40,19 @@ JAVA_SRC=android/java/com/ansmoun/musi/MainActivity.java
 rm -rf build/apk_classes
 mkdir -p build/apk_classes
 if command -v javac >/dev/null 2>&1; then
-    javac -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
-          -d build/apk_classes "$JAVA_SRC" 2>/dev/null || \
-    javac -classpath "$PLATFORM_JAR" -d build/apk_classes "$JAVA_SRC"
+    javac --release 8 -classpath "$PLATFORM_JAR" \
+          -d build/apk_classes "$JAVA_SRC"
 else
     ECJ_JAR="${ECJ_JAR:-/tmp/ecj.jar}"
-    java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
-         -d build/apk_classes "$JAVA_SRC" -nowarn
+    ECJ_MAIN="$(unzip -p "$ECJ_JAR" META-INF/MANIFEST.MF | tr -d '\r' | awk -F': ' '/^Main-Class:/{print $2}')"
+    if [ -n "$ECJ_MAIN" ]; then
+        java -jar "$ECJ_JAR" -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
+             -d build/apk_classes "$JAVA_SRC" -nowarn
+    else
+        java -cp "$ECJ_JAR" org.eclipse.jdt.internal.compiler.batch.Main \
+             -source 1.8 -target 1.8 -classpath "$PLATFORM_JAR" \
+             -d build/apk_classes "$JAVA_SRC" -nowarn
+    fi
 fi
 CLASSFILES=$(find build/apk_classes -name '*.class')
 "$BT/d8" --min-api $API --output build/apk_classes $CLASSFILES
