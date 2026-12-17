@@ -1,0 +1,23 @@
+# Musi - tema por defecto (docs/DIRECCION-VISUAL.md)
+# Colores #RRGGBB o #RRGGBBAA. Cambiar este archivo NO requiere recompilar.
+bg = #0B0C10
+panel = #14161CF0
+panel_hi = #FFFFFF0C
+border = #2A2E38D2
+text = #E8EAED
+text_sub = #9AA0A6
+accent = #C8CDD8
+accent_soft = #C8CDD846
+gold = #D9B45B
+lane0 = #A98FE8
+lane1 = #6FB8E8
+lane2 = #E8CE7A
+lane3 = #E887A8
+lane4 = #85E0A6
+judg_perfect = #7DE8C8
+judg_great = #6FA8DC
+judg_good = #E0B45E
+judg_miss = #E86A72
+font_display = assets/orbitron.ttf
+font_hud = assets/fonts/JetBrainsMono-Regular.ttf
+font_ui = assets/fonts/NotoSans-Regular.ttf

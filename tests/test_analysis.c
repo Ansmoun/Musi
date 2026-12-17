@@ -63,6 +63,35 @@ static int nearest_expected_error(const Chart *c, double *max_err, double *mean_
     return 1;
 }
 
+static float *make_triplet_track(int *out_frames)
+{
+    int frames = SR * SECONDS;
+    float *buf = calloc((size_t)frames, sizeof(float));
+    double bpm = 100.0;
+    double step = 60.0 / bpm / 3.0;    /* eighth-note triplets: 3 per beat */
+    for (double t = 0.2; t < SECONDS - 0.5; t += step) {
+        int start = (int)(t * SR);
+        int len = (int)(0.06 * SR);
+        for (int i = 0; i < len && start + i < frames; i++) {
+            double tt = (double)i / SR;
+            double env = exp(-tt * 70.0) * (1.0 - 0.5 * (1.0 - cos(M_PI * i / len)));
+            buf[start + i] += (float)(0.6 * env * sin(2.0 * M_PI * 800.0 * tt));
+        }
+    }
+    *out_frames = frames;
+    return buf;
+}
+
+static double chart_min_gap(const Chart *c)
+{
+    double min_gap = 1e9;
+    for (int i = 1; i < c->count; i++) {
+        double d = c->notes[i].time - c->notes[i - 1].time;
+        if (d > 1e-4 && d < min_gap) min_gap = d;
+    }
+    return min_gap;
+}
+
 int main(void)
 {
     srand(42);
@@ -119,6 +148,30 @@ int main(void)
                 chart_free(l);
             }
             remove("/tmp/musi_test.chart");
+
+            /* roundtrip con sostenidas: la duration (v2) debe sobrevivir */
+            Chart *hc = analysis_generate(mono, SR, frames, DIFF_NORMAL, 4, false, true);
+            CHECK(hc != NULL && hc->count > 0, "chart con holds generado");
+            if (hc && hc->count > 0) {
+                int con_holds = 0;
+                for (int i = 0; i < hc->count; i++)
+                    if (hc->notes[i].duration > 0.01f) con_holds++;
+                CHECK(con_holds > 0, "holds: hay notas con duration > 0");
+                CHECK(chart_save(hc, "/tmp/musi_test_holds.chart"), "holds: chart saved");
+                Chart *hl = chart_load("/tmp/musi_test_holds.chart");
+                CHECK(hl != NULL && hl->count == hc->count, "holds: roundtrip cargado");
+                if (hl) {
+                    int same = 1;
+                    for (int i = 0; i < hc->count && same; i++)
+                        same = fabsf(hl->notes[i].time - hc->notes[i].time) < 1e-4 &&
+                               hl->notes[i].lane == hc->notes[i].lane &&
+                               fabsf(hl->notes[i].duration - hc->notes[i].duration) < 1e-4;
+                    CHECK(same, "holds: duration persiste en el roundtrip");
+                    chart_free(hl);
+                }
+                remove("/tmp/musi_test_holds.chart");
+            }
+            chart_free(hc);
         }
         chart_free(c);
     }
@@ -129,6 +182,45 @@ int main(void)
     CHECK(c == NULL || c->count == 0, "silence handled");
     if (c) chart_free(c);
     free(silence);
+
+    /* A4 regression: playable min gap in EXPERT (DIFF_MIN_GAP_ALL, ~13 nps) */
+    Chart *expt = analysis_generate(mono, SR, frames, DIFF_EXPERT, 4, false, false);
+    CHECK(expt != NULL && expt->count > 0, "EXPERT chart generated (dense track)");
+    if (expt && expt->count > 1) {
+        double mg = chart_min_gap(expt);
+        char label[128];
+        snprintf(label, sizeof(label), "EXPERT min gap >= 75 ms (got %.1f ms)", mg * 1000);
+        CHECK(mg >= 0.075, label);
+    }
+    chart_free(expt);
+
+    /* A4 regression: refine_grid picks the triplet division (Ellis 2007) */
+    int tframes = 0;
+    float *trip = make_triplet_track(&tframes);
+    CHECK(trip != NULL, "triplet signal generated");
+    Chart *tc = analysis_generate(trip, SR, tframes, DIFF_EXPERT, 4, false, false);
+    CHECK(tc != NULL && tc->count > 0, "triplet: chart generated");
+    if (tc && tc->count > 0) {
+        char label[128];
+        /* 200 ms pulses are metrically ambiguous: 100 BPM triplets == 150 BPM
+         * straight eighths (same tatum); both readings are correct */
+        snprintf(label, sizeof(label), "triplet: BPM 100 or 150 (got %.1f)", tc->bpm);
+        CHECK((tc->bpm >= 96.0f && tc->bpm <= 104.0f) ||
+              (tc->bpm >= 146.0f && tc->bpm <= 154.0f), label);
+        /* notes must sit on the triplet grid beat/3 (200 ms at 100 BPM) */
+        double phase = tc->notes[0].time;
+        double worst = 0;
+        for (int i = 1; i < tc->count; i++) {
+            double r = fmod(tc->notes[i].time - phase, 0.2);
+            if (r < 0) r += 0.2;
+            if (r > 0.1) r = 0.2 - r;
+            if (r > worst) worst = r;
+        }
+        snprintf(label, sizeof(label), "triplet: notes on beat/3 grid (worst %.1f ms)", worst * 1000);
+        CHECK(worst < 0.030, label);
+        chart_free(tc);
+    }
+    free(trip);
     free(mono);
 
     printf(failures ? "\n[test] %d FAILURES\n" : "\n[test] all passed\n", failures);

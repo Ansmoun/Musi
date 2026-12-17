@@ -18,6 +18,10 @@
 /* difficulty tuning */
 static const float DIFF_MIN_GAP[DIFF_COUNT]  = { 0.26f, 0.17f, 0.115f, 0.085f };
 static const float DIFF_KEEP[DIFF_COUNT]     = { 0.35f, 0.62f, 0.82f, 1.00f };
+/* hueco minimo ENTRE CARRILES (streams jugables: tope fisico ~13 notas/s en
+ * EXPERT, cf. streams de StepMania/Beat Saber; antes se permitia 0.55*gap,
+ * que generaba rajadas de 50 ms imposibles de un solo jugador) */
+static const float DIFF_MIN_GAP_ALL[DIFF_COUNT] = { 0.20f, 0.15f, 0.11f, 0.078f };
 
 /* ------------------------------ FFT (radix-2) ------------------------------ */
 
@@ -28,13 +32,19 @@ typedef struct {
     float *cos, *sin; /* twiddle tables per stage size */
 } Fft;
 
+static void fft_free(Fft *f);
+
 static Fft *fft_new(int size)
 {
     Fft *f = calloc(1, sizeof(Fft));
+    if (!f) return NULL;
     f->size = size;
     f->re = malloc(sizeof(float) * size);
     f->im = malloc(sizeof(float) * size);
     f->rev = malloc(sizeof(int) * size);
+    f->cos = malloc(sizeof(float) * size / 2);
+    f->sin = malloc(sizeof(float) * size / 2);
+    if (!f->re || !f->im || !f->rev || !f->cos || !f->sin) { fft_free(f); return NULL; }
     int bits = 0;
     while ((1 << bits) < size) bits++;
     for (int i = 0; i < size; i++) {
@@ -42,8 +52,6 @@ static Fft *fft_new(int size)
         for (int b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
         f->rev[i] = r;
     }
-    f->cos = malloc(sizeof(float) * size / 2);
-    f->sin = malloc(sizeof(float) * size / 2);
     for (int i = 0; i < size / 2; i++) {
         f->cos[i] = cosf(-2.0f * (float)M_PI * i / size);
         f->sin[i] = sinf(-2.0f * (float)M_PI * i / size);
@@ -86,6 +94,7 @@ static void fft_free(Fft *f)
 static float *hann_window(int size)
 {
     float *w = malloc(sizeof(float) * size);
+    if (!w) return NULL;
     for (int i = 0; i < size; i++)
         w[i] = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * i / (size - 1)));
     return w;
@@ -132,7 +141,7 @@ static Onsets *detect_onsets(const float *mono, int sample_rate, long frame_coun
     Fft *fft = fft_new(FFT_SIZE);
     float *win = hann_window(FFT_SIZE);
     long nframes = frame_count > FFT_SIZE ? (frame_count - FFT_SIZE) / HOP : 0;
-    if (nframes < 8) { fft_free(fft); free(win); return NULL; }
+    if (nframes < 8 || !fft || !win) { fft_free(fft); free(win); return NULL; }
 
     float *frame = malloc(sizeof(float) * FFT_SIZE);
     float *prev  = calloc(BINS, sizeof(float));
@@ -140,6 +149,11 @@ static Onsets *detect_onsets(const float *mono, int sample_rate, long frame_coun
     float *bass  = calloc(nframes, sizeof(float));
     float *mid   = calloc(nframes, sizeof(float));
     float *high  = calloc(nframes, sizeof(float));
+    if (!frame || !prev || !flux || !bass || !mid || !high) {
+        free(frame); free(prev); free(flux); free(bass); free(mid); free(high);
+        fft_free(fft); free(win);
+        return NULL;
+    }
 
     /* band bin edges for a 44100 Hz signal */
     int bin_bass_end = (int)(180.0f  * FFT_SIZE / sample_rate);
@@ -271,6 +285,7 @@ static float estimate_bpm(const float *mono, int sample_rate, long frame_count)
 
     /* cheap energy envelope at HOP resolution */
     float *env = calloc(nframes, sizeof(float));
+    if (!env) return 120.0f;
     for (long n = 0; n < nframes; n++) {
         float acc = 0.0f;
         for (int j = 0; j < HOP; j++) acc += mono[n * HOP + j] * mono[n * HOP + j];
@@ -314,52 +329,105 @@ static float estimate_bpm(const float *mono, int sample_rate, long frame_count)
     return best_bpm;
 }
 
-static void estimate_phase(const Onsets *o, float beat_len, float *out_phase, float *out_grid)
+/* Refinado fino de tempo y rejilla alrededor del BPM de la autocorrelacion:
+ * barrido local de BPM (+-2.5, paso 0.05) x division {4, 3, 6} x fase. */
+static void refine_grid(const Onsets *o, float *bpm, int *div, float *phase)
 {
-    /* estimate phase on the 8th-note grid (more stable), snap to 16ths later */
-    float grid = beat_len / 2.0f;
-    if (grid < 0.06f) grid = 0.06f;
-    float best_phase = 0.0f, best_score = -1e30f;
-    int steps = 64;
-    for (int s = 0; s < steps; s++) {
-        float phase = grid * s / steps;
-        float score = 0.0f;
-        for (int i = 0; i < o->count; i++) {
-            float d = fmodf(o->time[i] - phase, grid);
-            if (d < 0) d += grid;
-            if (d > grid / 2) d -= grid;
-            float ad = fabsf(d);
-            if (ad < 0.045f) score += o->strength[i] * (1.0f - ad / 0.045f);
+    int best_div = 4;
+    float best_bpm = *bpm, best_phase = 0.0f, best_score = -1e30f;
+    static const int DIVS[3] = { 4, 3, 6 };
+    for (int di = 0; di < 3; di++) {
+        float d0 = (float)DIVS[di];
+        for (float b = *bpm - 2.5f; b <= *bpm + 2.5f; b += 0.05f) {
+            if (b < 60.0f || b > 200.0f) continue;
+            float beat_len = 60.0f / b;
+            float grid = beat_len / d0;
+            if (grid < 0.045f) continue;
+            for (int s = 0; s < 48; s++) {
+                float ph = grid * s / 48.0f;
+                float score = 0.0f;
+                for (int i = 0; i < o->count; i++) {
+                    float d = fmodf(o->time[i] - ph, grid);
+                    if (d < 0) d += grid;
+                    if (d > grid / 2) d -= grid;
+                    float ad = fabsf(d);
+                    if (ad < 0.045f) score += o->strength[i] * (1.0f - ad / 0.045f);
+                }
+                if (score > best_score) {
+                    best_score = score;
+                    best_bpm = b;
+                    best_div = DIVS[di];
+                    best_phase = ph;
+                }
+            }
         }
-        if (score > best_score) { best_score = score; best_phase = phase; }
     }
-    *out_phase = best_phase;
-    *out_grid = beat_len / 4.0f; /* snapping grid: 16ths */
+    *bpm = best_bpm;
+    *div = best_div;
+    *phase = best_phase;
 }
 
+/* carriles: contenido espectral -> carril base; en streams (hueco < 0.22 s)
+ * el carril se mueve SUAVE (max. 1 por golpe, alternando manos cuando hay
+ * 2+ carriles, cf. streams de StepMania/Beat Saber y alternancia de osu!)
+ * en vez de saltar binariamente entre extremos (sentido de "aleatorio"). */
 static void assign_lanes(Onsets *o, int lanes)
 {
     if (lanes < 1) lanes = 1;
     if (lanes > MAX_LANES) lanes = MAX_LANES;
     int prev_lane = -1;
-    int alt = 0;
+    float prev_time = -10.0f;
+    int run = 1;                /* repeticiones consecutivas en el mismo carril */
     for (int i = 0; i < o->count; i++) {
         float b = o->bass[i], m = o->mid[i], h = o->high[i];
-        /* spectral band -> position 0..1 across the highway */
         float p;
         if (b >= m && b >= h)      p = 0.12f;
         else if (m >= b && m >= h) p = 0.50f;
         else                       p = 0.88f;
-        int lo = (int)(p * (lanes - 1));
-        if (lo < 0) lo = 0;
-        if (lo > lanes - 1) lo = lanes - 1;
-        int hi = lo + 1 < lanes ? lo + 1 : lo - 1;
-        if (hi < 0) hi = lo;
-        int lane = (alt = !alt) ? lo : hi;
-        if (lane == prev_lane) lane = (lane == lo) ? hi : lo;
-        if (lane == prev_lane) lane = (lane + 1) % lanes; /* safety */
+        int lb = (int)(p * (lanes - 1) + 0.5f);
+        if (lb < 0) lb = 0;
+        if (lb > lanes - 1) lb = lanes - 1;
+
+        int lane;
+        bool stream = prev_lane >= 0 && (o->time[i] - prev_time) < 0.22f;
+        if (stream) {
+            /* avanzar hacia el carril base como maximo 1 paso */
+            if (lb > prev_lane) lane = prev_lane + 1;
+            else if (lb < prev_lane) lane = prev_lane - 1;
+            else lane = prev_lane;
+            /* repetir carril en stream (jack) solo si es el base y no hay
+             * alternativa inmediata; si no, desviar al vecino libre */
+            if (lane == prev_lane && lanes > 1) {
+                int dir = (prev_lane == 0) ? 1 : (prev_lane == lanes - 1)
+                        ? -1 : ((i & 1) ? 1 : -1);
+                lane = prev_lane + dir;
+            }
+            /* alternancia de manos en 2+ carriles: si el movimiento cae en la
+             * misma mano que el anterior con hueco muy corto, cruzar */
+            int half = (lanes + 1) / 2;
+            if (lanes >= 3 && (o->time[i] - prev_time) < 0.13f &&
+                (lane / half) == (prev_lane / half)) {
+                int mirror = lanes - 1 - lane;
+                if (mirror != prev_lane) lane = mirror;
+            }
+        } else {
+            lane = lb;
+            /* tope de jack tambien fuera de streams (cita osu!: 3 repeticiones
+             * maximo en el mismo carril antes de mover; evita patron monotono
+             * cuando la banda dominante no cambia) */
+            if (lane == prev_lane && lanes > 1 && run >= 3) {
+                int dir = (prev_lane == 0) ? 1 : (prev_lane == lanes - 1)
+                        ? -1 : ((run & 1) ? 1 : -1);
+                lane = prev_lane + dir;
+            }
+        }
+        if (lane < 0) lane = 0;
+        if (lane > lanes - 1) lane = lanes - 1;
         o->lane[i] = lane;
+        if (lane == prev_lane) run++;
+        else run = 1;
         prev_lane = lane;
+        prev_time = o->time[i];
     }
 }
 
@@ -379,6 +447,7 @@ static void add_doubles(Chart *c, int lanes)
     float thr = 0.0f;
     {
         float *s = malloc(sizeof(float) * (size_t)c->count);
+        if (!s) return;
         for (int i = 0; i < c->count; i++) s[i] = c->notes[i].strength;
         qsort(s, (size_t)c->count, sizeof(float), cmp_float);
         thr = s[(int)(c->count * 0.70f)];
@@ -480,11 +549,13 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
     if (!o) { free(pulse); return NULL; }
 
     float bpm = estimate_bpm(mono, sample_rate, frame_count);
+    int grid_div = 4;
+    float phase = 0.0f;
+    refine_grid(o, &bpm, &grid_div, &phase);
     float beat_len = 60.0f / bpm;
-    float phase = 0.0f, grid = beat_len / 4.0f;
-    estimate_phase(o, beat_len, &phase, &grid);
+    float grid = beat_len / (float)grid_div;
 
-    /* snap onsets to the 16th-note grid when close */
+    /* snap onsets to the chosen grid (16ths / 8th triplets / 16th triplets) */
     for (int i = 0; i < o->count; i++) {
         float k = floorf((o->time[i] - phase) / grid + 0.5f);
         float snapped = phase + k * grid;
@@ -499,16 +570,19 @@ Chart *analysis_generate(const float *mono, int sample_rate, long frame_count,
     free(sorted);
 
     float min_gap = DIFF_MIN_GAP[diff];
+    float min_gap_all = DIFF_MIN_GAP_ALL[diff];
     assign_lanes(o, lanes);
 
     Chart *c = calloc(1, sizeof(Chart));
+    if (!c) { onsets_free(o); free(pulse); return NULL; }
     c->notes = malloc(sizeof(ChartNote) * (o->count > 0 ? o->count : 1));
+    if (!c->notes) { free(c); onsets_free(o); free(pulse); return NULL; }
     float last_time = -10.0f;
     int last_lane = -1;
     for (int i = 0; i < o->count; i++) {
         if (o->strength[i] < keep_thr) continue;
         if (o->time[i] - last_time < min_gap && o->lane[i] == last_lane) continue;
-        if (o->time[i] - last_time < min_gap * 0.55f) continue;
+        if (o->time[i] - last_time < min_gap_all) continue;
         c->notes[c->count].time = o->time[i];
         c->notes[c->count].lane = o->lane[i];
         c->notes[c->count].strength = o->strength[i];
@@ -576,6 +650,7 @@ Chart *chart_load(const char *path)
         fclose(f); return NULL;
     }
     Chart *c = calloc(1, sizeof(Chart));
+    if (!c) { fclose(f); return NULL; }
     char key[32];
     while (fscanf(f, "%31s", key) == 1) {
         if (!strcmp(key, "bpm")) fscanf(f, "%f", &c->bpm);
@@ -585,6 +660,7 @@ Chart *chart_load(const char *path)
         else if (!strcmp(key, "pulse")) {
             fscanf(f, "%d", &c->pulse_count);
             c->pulse = malloc(sizeof(float) * (c->pulse_count > 0 ? c->pulse_count : 1));
+            if (!c->pulse) { chart_free(c); fclose(f); return NULL; }
             for (int i = 0; i < c->pulse_count; i++) fscanf(f, "%f", &c->pulse[i]);
         }
         else if (!strcmp(key, "notes")) {
@@ -592,6 +668,7 @@ Chart *chart_load(const char *path)
             if (fscanf(f, "%d", &n) != 1 || n <= 0 || n > 1000000) { chart_free(c); fclose(f); return NULL; }
             c->count = n;
             c->notes = malloc(sizeof(ChartNote) * (size_t)n);
+            if (!c->notes) { chart_free(c); fclose(f); return NULL; }
             for (int i = 0; i < c->count; i++) {
                 c->notes[i].duration = 0.0f;
                 if (fscanf(f, "%f %d %f", &c->notes[i].time, &c->notes[i].lane,

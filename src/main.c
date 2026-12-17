@@ -3,6 +3,7 @@
 #include "text.h"
 #include "sfx.h"
 #include "diag.h"
+#include "platform_input.h"
 #include <raylib.h>
 
 #include <stdio.h>
@@ -202,14 +203,27 @@ int main(int argc, char **argv)
     }
     double shot_at = GetTime() + shot_delay;
 
+    /* MUSI_FRAME_LOG=1: registrar todo frame que tarde mas de 50 ms
+     * (medicion A/B de bloqueos del hilo principal, p.ej. analisis) */
+    bool frame_log = getenv("MUSI_FRAME_LOG") != NULL;
+    double last_frame = GetTime();
+
     while (!WindowShouldClose() && app.screen != SCR_QUIT) {
         BeginDrawing();
         app_frame(&app);
         EndDrawing();
+        input_diag_frame();
         if (!shot_done && GetTime() >= shot_at) {
             TakeScreenshot(shot);
             diag_step("captura guardada en %s", shot);
             shot_done = true;
+        }
+        if (frame_log) {
+            double now = GetTime();
+            double dt = now - last_frame;
+            last_frame = now;
+            if (dt > 0.05)
+                diag_step("frame: pico %.0f ms", dt * 1000.0);
         }
     }
 

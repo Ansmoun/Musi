@@ -31,7 +31,7 @@ void PlayAudioStream(AudioStream s) { (void)s; }
 void PauseAudioStream(AudioStream s) { (void)s; }
 void ResumeAudioStream(AudioStream s) { (void)s; }
 void UpdateAudioStream(AudioStream s, const void *d, int fc) {
-    (void)d; (void)fc;
+    (void)s; (void)d; (void)fc;
     if (g_sub_state[0] && g_sub_state[1]) { g_sub_state[0] = 0; g_device_sub = 0; return; }
     if (g_sub_state[0]) g_sub_state[0] = 0;
     else if (g_sub_state[1]) g_sub_state[1] = 0;
@@ -42,4 +42,30 @@ void UnloadAudioStream(AudioStream s) { (void)s; }
 const char *GetFileName(const char *path) {
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;
+}
+
+/* input controlable por los tests (platform_input) */
+static bool g_key_down[342] = { 0 };
+static int g_key_queue[64] = { 0 };
+static int g_key_queue_n = 0;
+static int g_char_queue[64] = { 0 };
+static int g_char_queue_n = 0;
+void stub_key_set(int key, bool down) { g_key_down[key] = down; }
+void stub_key_push(int key) { if (g_key_queue_n < 64) g_key_queue[g_key_queue_n++] = key; }
+void stub_char_push(int c) { if (g_char_queue_n < 64) g_char_queue[g_char_queue_n++] = c; }
+bool IsKeyDown(int key) { return key > 0 && key < 342 ? g_key_down[key] : false; }
+bool IsKeyPressed(int key) { (void)key; return false; }
+int GetKeyPressed(void) {
+    if (g_key_queue_n == 0) return 0;
+    int k = g_key_queue[0];
+    for (int i = 1; i < g_key_queue_n; i++) g_key_queue[i - 1] = g_key_queue[i];
+    g_key_queue_n--;
+    return k;
+}
+int GetCharPressed(void) {
+    if (g_char_queue_n == 0) return 0;
+    int c = g_char_queue[0];
+    for (int i = 1; i < g_char_queue_n; i++) g_char_queue[i - 1] = g_char_queue[i];
+    g_char_queue_n--;
+    return c;
 }

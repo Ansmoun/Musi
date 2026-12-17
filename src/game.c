@@ -6,6 +6,8 @@
 #include "sfx.h"
 #include "imgload.h"
 #include "platform_input.h"
+#include "theme.h"
+#include "diag.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -24,20 +26,9 @@
 
 static const float JUDG_WEIGHT[4] = { 1.0f, 0.66f, 0.33f, 0.0f };
 static const char *JUDG_NAME[4]   = { "PERFECT", "GREAT", "GOOD", "MISS" };
-static const Color JUDG_COLOR[4]  = {
-    { 120, 255, 210, 255 },
-    { 110, 185, 255, 255 },
-    { 255, 205, 110, 255 },
-    { 255,  95, 110, 255 }
-};
-static const Color GOLD_FX = { 255, 215, 100, 255 };
-static const Color LANE_COLOR[MAX_LANES] = {
-    { 150, 110, 255, 255 },
-    {  80, 200, 255, 255 },
-    { 255, 220, 130, 255 },
-    { 255, 110, 190, 255 },
-    { 130, 235, 160, 255 }
-};
+#define JUDG_COLOR ((const Color *)theme_get()->judg)
+#define GOLD_FX (theme_get()->gold)
+#define LANE_COLOR ((const Color *)theme_get()->lane)
 /* mapas de teclas por modo (indice = cfg->key_mode): 3K, 4K, 5K */
 static const int KEYMAP_PRIMARY[3][MAX_LANES] = {
     { KEY_D, KEY_F, KEY_J, -1, -1 },
@@ -91,6 +82,7 @@ struct GameState {
     float     travel_time;
 
     int       score;
+    float     score_shown;   /* score animado en el HUD (solo presentacion) */
     double    acc_weight;
     int       judged;
     int       combo, max_combo;
@@ -172,11 +164,59 @@ static float lane_center_x(int lane, int lanes)
     return r.x + lane_width(lanes) * (lane + 0.5f);
 }
 
+/* ------------------------------ perspectiva (B1) ------------------------------ */
+/* Proyeccion manual con punto de fuga: el road converge hacia el horizonte y
+ * las notas nacen lejanas (pequenas) y crecen hasta escala completa en el
+ * receptor. El TIMING no cambia: u sigue siendo el progreso lineal de la
+ * nota; solo se remapea la POSICION EN PANTALLA. */
+
+#define PERSP_CAM   2.2f    /* distancia de camara: menor = mas fuerza */
+#define PERSP_DEPTH 4.0f    /* profundidad del road en unidades de camara */
+
+static float persp_horizon_y(void)
+{
+    return ui_h() * 0.14f;
+}
+
+/* escala de ancho en el progreso u (0 = horizonte, 1 = receptor): s0..1 */
+static float persp_width_scale(float u)
+{
+    if (u < 0.0f) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    return PERSP_CAM / (PERSP_CAM + (1.0f - u) * PERSP_DEPTH);
+}
+
+/* progreso de pantalla normalizado 0..1 (horizonte..receptor) para u lineal */
+static float persp_screen_u(float u)
+{
+    float s0 = PERSP_CAM / (PERSP_CAM + PERSP_DEPTH);
+    return (persp_width_scale(u) - s0) / (1.0f - s0);
+}
+
+/* x de un carril en el progreso u: converge hacia el eje del road */
+static float lane_center_x_persp(int lane, int lanes, float u)
+{
+    Rectangle r = highway_rect();
+    float cx = r.x + r.width / 2.0f;
+    float xf = lane_center_x(lane, lanes);
+    return cx + (xf - cx) * persp_width_scale(u);
+}
+
 static float note_y_for_time(const GameState *g, double note_time)
 {
     Rectangle r = highway_rect();
+    (void)r;
     double dt = note_time - g->song_time;
-    return receptor_y() - (float)(dt / g->travel_time) * (receptor_y() - r.y);
+    float u = 1.0f - (float)(dt / g->travel_time);
+    float hy = persp_horizon_y();
+    return hy + (receptor_y() - hy) * persp_screen_u(u);
+}
+
+/* relleno de quad convexo (dos triangulos), para cuerpos de sostenida y road */
+static void fill_quad2(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color col)
+{
+    DrawTriangle(a, b, c, col);
+    DrawTriangle(a, c, d, col);
 }
 
 /* ------------------------------ fx ------------------------------ */
@@ -184,12 +224,14 @@ static float note_y_for_time(const GameState *g, double note_time)
 static void spawn_hit_fx(GameState *g, int lane, Color color)
 {
     float x = lane_center_x(lane, g->lanes), y = receptor_y();
+    /* P6 (Beat Saber): partículas sesgadas hacia afuera del carril golpeado */
+    float dir = (float)(lane - (g->lanes - 1) / 2.0f) * (g->lanes > 1 ? 90.0f : 0.0f);
     for (int i = 0; i < 14 && g->particle_count < MAX_PARTICLES; i++) {
         Particle *p = &g->particles[g->particle_count++];
         float ang = ((float)(rand() % 360)) * DEG2RAD;
         float spd = 130.0f + (float)(rand() % 260);
         p->pos = (Vector2){ x, y };
-        p->vel = (Vector2){ cosf(ang) * spd, sinf(ang) * spd - 150.0f };
+        p->vel = (Vector2){ cosf(ang) * spd + dir, sinf(ang) * spd - 150.0f };
         p->max_life = p->life = 0.4f + (float)(rand() % 30) / 100.0f;
         p->size = 3.0f + (float)(rand() % 4);
         p->color = color;
@@ -538,20 +580,41 @@ static void draw_cover_bg(const GameState *g, float pulse)
 
 static void draw_background(const GameState *g)
 {
-    ClearBackground((Color){ 16, 15, 24, 255 });
+    ClearBackground(theme_get()->bg);
     float pulse = pulse_at(g, g->song_time);
     draw_cover_bg(g, pulse);
     float w = (float)ui_w(), h = (float)ui_h();
-    float rad = 240.0f + pulse * 180.0f;
-    Color glow = { 90, 60, 160, (unsigned char)(36 + pulse * 50) };
-    DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, ((Color){ 16, 15, 24, 0 }));
+
+    /* intensidad por densidad (P4, Guitar Hero): el glow de fondo crece con
+     * la cantidad de notas en los 2 s siguientes; los picos del chart se
+     * sienten antes de llegar */
+    int dens = 0;
+    for (int i = g->next_note; i < g->chart->count; i++) {
+        if (g->chart->notes[i].time - g->song_time > 2.0) break;
+        dens++;
+    }
+    float inten = dens / 8.0f;
+    if (inten > 1.0f) inten = 1.0f;
+
+    float rad = (240.0f + pulse * 180.0f) * (0.75f + 0.35f * inten);
+    Color glow = theme_get()->accent;
+    glow.a = (unsigned char)((30 + pulse * 50) * (0.6f + 0.4f * inten));
+    Color glow_end = theme_get()->bg;
+    glow_end.a = 0;
+    DRAW_CIRCLE_GRADIENT(w / 2, h / 2, rad, glow, glow_end);
 
     for (int l = 0; l < g->lanes; l++) {
         Rectangle r = highway_rect();
-        float x = lane_center_x(l, g->lanes);
+        float cxr = r.x + r.width / 2.0f;
+        float s0 = persp_width_scale(0.0f);
+        float hy = persp_horizon_y(), ybot = (float)ui_h();
+        float xlf = r.x + lane_width(g->lanes) * l;
+        float xrf = xlf + lane_width(g->lanes);
+        float xlt = cxr + (xlf - cxr) * s0, xrt = cxr + (xrf - cxr) * s0;
         Color c = LANE_COLOR[l];
-        c.a = 8;
-        DrawRectangle(x - lane_width(g->lanes) / 2, r.y, lane_width(g->lanes), r.height, c);
+        c.a = 7;
+        fill_quad2((Vector2){ xlt, hy }, (Vector2){ xrt, hy },
+                   (Vector2){ xrf, ybot }, (Vector2){ xlf, ybot }, c);
     }
 }
 
@@ -559,13 +622,59 @@ static void draw_highway(int lanes)
 {
     Rectangle r = highway_rect();
     float ry = receptor_y();
-    DrawRectangleRec(r, (Color){ 10, 9, 16, 150 });
-    for (int l = 1; l < lanes; l++)
-        DrawLineEx((Vector2){ r.x + lane_width(lanes) * l, r.y },
-                   (Vector2){ r.x + lane_width(lanes) * l, r.y + r.height }, 1.0f,
-                   (Color){ 130, 120, 200, 35 });
+    float hy = persp_horizon_y();
+    float cx = r.x + r.width / 2.0f;
+    float s0 = persp_width_scale(0.0f);
+
+    /* road en trapecio: converge al horizonte, sigue bajo los receptores */
+    float half_top = (r.width / 2.0f) * s0;
+    float half_bot = r.width / 2.0f;
+    float ybot = (float)ui_h();
+    fill_quad2((Vector2){ cx - half_top, hy }, (Vector2){ cx + half_top, hy },
+               (Vector2){ cx + half_bot, ybot }, (Vector2){ cx - half_bot, ybot },
+               (Color){ 10, 9, 16, 165 });
+
+    /* divisores de carril: rectas que convergen */
+    for (int l = 1; l < lanes; l++) {
+        float xf = r.x + lane_width(lanes) * l;
+        float xt = cx + (xf - cx) * s0;
+        DrawLineEx((Vector2){ xt, hy }, (Vector2){ xf, ybot }, 1.0f,
+                   (Color){ 130, 120, 200, 40 });
+    }
+    /* bordes del road */
+    Color edge = { 150, 140, 210, 60 };
+    DrawLineEx((Vector2){ cx - half_top, hy }, (Vector2){ cx - half_bot, ybot }, 1.5f, edge);
+    DrawLineEx((Vector2){ cx + half_top, hy }, (Vector2){ cx + half_bot, ybot }, 1.5f, edge);
+    /* linea de golpe */
     DrawLineEx((Vector2){ r.x, ry }, (Vector2){ r.x + r.width, ry }, 2.0f,
                (Color){ 150, 110, 255, 90 });
+}
+
+/* anillo de anticipacion (P2, estilo Project Diva): se contrae sobre el
+ * receptor en el carril de la nota mas proxima; solo el tramo final, para
+ * no ensuciar la lectura */
+static void draw_anticipation(const GameState *g)
+{
+    float ry = receptor_y();
+    for (int l = 0; l < g->lanes; l++) {
+        for (int i = g->next_note; i < g->chart->count; i++) {
+            const ChartNote *n = &g->chart->notes[i];
+            if (n->time - g->song_time > g->travel_time + 0.2) break;
+            if (g->note_judged[i] || n->lane % g->lanes != l) continue;
+            double dtn = n->time - g->song_time;
+            if (dtn < -0.02) continue;
+            float u = 1.0f - (float)(dtn / g->travel_time);
+            if (u < 0.55f) break;
+            float t = (u - 0.55f) / 0.45f;
+            float lw = lane_width(g->lanes);
+            float x = lane_center_x(l, g->lanes);
+            float rad = (lw / 2.0f) * (1.0f - 0.62f * t) * 1.35f;
+            Color c = LANE_COLOR[l];
+            c.a = (unsigned char)(70 * t);
+            DrawCircleLines((int)x, (int)ry, rad, c);
+            break;
+        }
+    }
 }
 
 static void draw_receptors(const GameState *g)
@@ -583,9 +692,9 @@ static void draw_receptors(const GameState *g)
         Color base = LANE_COLOR[l];
         Color fill = base;
         fill.a = held || flash ? 150 : 38;
-        DrawRectangleRounded(rec, 0.6f, 8, fill);
+        DrawRectangleRec(rec, fill);
         if (held || flash)
-            DrawRectangleRoundedLinesEx(rec, 0.6f, 8, 2.5f, base);
+            DrawRectangleLinesEx(rec, 2.5f, base);
         const char *label = lane_key_label(KEYMAP_PRIMARY[mode][l]);
         int fs = 18;
         int tw = text_measure(label, fs);
@@ -601,29 +710,53 @@ static void draw_receptors(const GameState *g)
             c.a = (unsigned char)(160 * (1.0f - t));
             DrawCircleLines((int)x, (int)y, rad, c);
         }
+
+        /* hit lighting (P3): columna iluminada de abajo hacia arriba durante
+         * el flash de golpe */
+        if (flash || held) {
+            float a = flash > held ? flash : held;
+            if (a > 1.0f) a = 1.0f;
+            Color lc = base;
+            lc.a = (unsigned char)(60 * a);
+            Rectangle r = highway_rect();
+            float hlit = (float)ui_h() * 0.55f * a;
+            DrawRectangleGradientV((int)(x - lw / 2 + 4),
+                                   (int)(r.y + r.height - hlit),
+                                   (int)(lw - 8), (int)hlit,
+                                   (Color){ 0, 0, 0, 0 }, lc);
+        }
     }
 }
 
 /* cuerpo de la sostenida activa: de la cola (arriba) hasta la cabeza o el
- * receptor si se esta sosteniendo; visible aunque next_note ya la paso */
+ * receptor si se esta sosteniendo; visible aunque next_note ya la paso.
+ * Trapecio que respeta la perspectiva en ambos extremos. */
 static void draw_hold_body(const GameState *g, const ChartNote *n)
 {
     int lane = n->lane % g->lanes;
     float lw = lane_width(g->lanes);
-    float half = lw / 2.0f - 9.0f;
     float x = lane_center_x(lane, g->lanes);
     Color c = LANE_COLOR[lane];
     float ytail = note_y_for_time(g, n->time + n->duration);
     float ybot = receptor_y();
     if (ytail < ybot - 4.0f) {
+        double dt_tail = (n->time + n->duration) - g->song_time;
+        float u_tail = 1.0f - (float)(dt_tail / g->travel_time);
+        float st = persp_width_scale(u_tail) / persp_width_scale(1.0f);
+        float sb = 1.0f;
+        float half = lw / 2.0f - 9.0f;
+        float cx = highway_rect().x + highway_rect().width / 2.0f;
+        float xt = cx + (x - cx) * st;
         Color body = c;
         body.a = 200;
-        Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
-        DrawRectangleRec(body_r, body);
-        Color edge = c;
-        edge.a = 255;
-        DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
-                         edge);
+        fill_quad2((Vector2){ xt - (half) * st, ytail },
+                   (Vector2){ xt + (half) * st, ytail },
+                   (Vector2){ x + half * sb, ybot },
+                   (Vector2){ x - half * sb, ybot }, body);
+        Color edgec = c;
+        edgec.a = 255;
+        DrawLineEx((Vector2){ xt - half * st, ytail }, (Vector2){ x - half * sb, ybot }, 3.0f, edgec);
+        DrawLineEx((Vector2){ xt + half * st, ytail }, (Vector2){ x + half * sb, ybot }, 3.0f, edgec);
     }
 }
 
@@ -637,20 +770,21 @@ static void draw_hold_head_bright(const GameState *g, int lane)
     float y = receptor_y();
     Color c = LANE_COLOR[lane % g->lanes];
     Rectangle rec = { x - half, y - 12, half * 2, 24 };
-    DrawRectangleRounded(rec, 0.75f, 8, c);
+    DrawRectangleRec(rec, c);
     Color top = c;
     top.r = (unsigned char)(255 - (255 - top.r) * 0.25f);
     top.g = (unsigned char)(255 - (255 - top.g) * 0.25f);
     top.b = (unsigned char)(255 - (255 - top.b) * 0.25f);
     top.a = 255;
     Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 6 };
-    DrawRectangleRounded(hi, 0.9f, 4, top);
+    DrawRectangleRec(hi, top);
 }
 
 static void draw_notes(const GameState *g)
 {
     Rectangle r = highway_rect();
     float lw = lane_width(g->lanes);
+    (void)r;
     /* sostenidas en curso antes de next_note: el cuerpo sigue visible */
     for (int i = 0; i < g->next_note; i++) {
         if (g->hold_state[i] == 1 && g->chart->notes[i].duration > 0.0f) {
@@ -660,29 +794,42 @@ static void draw_notes(const GameState *g)
     }
     for (int i = g->next_note; i < g->chart->count; i++) {
         const ChartNote *n = &g->chart->notes[i];
-        if (n->time - g->song_time > g->travel_time + 0.2) break;
+        double dtn = n->time - g->song_time;
+        if (dtn > g->travel_time + 0.2) break;
         int st = n->duration > 0.0f ? g->hold_state[i] : 0;
         if (g->note_judged[i] && st != 1) continue;
+        if (dtn > g->travel_time && st != 1) continue;   /* aun tras el horizonte */
+        float u = 1.0f - (float)(dtn / g->travel_time);
+        float scl = persp_width_scale(u);
         float y = note_y_for_time(g, n->time);
-        if (y < r.y - 30 && st != 1) continue;
         int lane = n->lane % g->lanes;
-        float x = lane_center_x(lane, g->lanes);
-        float half = lw / 2.0f - 9.0f;
+        float x = lane_center_x_persp(lane, g->lanes, u);
+        float half = (lw / 2.0f - 9.0f) * scl;
         Color c = LANE_COLOR[lane];
 
         /* cuerpo de la sostenida pendiente, por encima de la cabeza */
         if (n->duration > 0.0f && st == 0) {
             float ytail = note_y_for_time(g, n->time + n->duration);
-            float ybot = y - 12.0f;
+            double dtt = (n->time + n->duration) - g->song_time;
+            float ut = 1.0f - (float)(dtt / g->travel_time);
+            float sct = persp_width_scale(ut < 0.0f ? 0.0f : ut);
+            float xtail = lane_center_x_persp(lane, g->lanes, ut < 0.0f ? 0.0f : ut);
+            float ybot = y - 12.0f * scl;
             if (ytail < ybot - 4.0f) {
                 Color body = c;
                 body.a = 95;
-                Rectangle body_r = { x - half + 7, ytail, (half - 7) * 2, ybot - ytail };
-                DrawRectangleRec(body_r, body);
-                Color edge = c;
-                edge.a = 130;
-                DrawRectangleRec((Rectangle){ body_r.x - 2, ytail, body_r.width + 4, 6 },
-                                 edge);
+                float half_t = (lw / 2.0f - 9.0f) * sct;
+                float cxr = r.x + r.width / 2.0f;
+                float xt = cxr + (xtail - cxr) * sct;
+                float xb = cxr + (x - cxr) * scl;
+                fill_quad2((Vector2){ xt - half_t + 7 * sct, ytail },
+                           (Vector2){ xt + half_t - 7 * sct, ytail },
+                           (Vector2){ xb + half - 7 * scl, ybot },
+                           (Vector2){ xb - half + 7 * scl, ybot }, body);
+                Color edgec = c;
+                edgec.a = 130;
+                DrawLineEx((Vector2){ xt - half_t + 7 * sct - 2, ytail },
+                           (Vector2){ xb - half + 7 * scl - 2, ybot }, 4.0f, edgec);
             }
         }
 
@@ -694,15 +841,15 @@ static void draw_notes(const GameState *g)
         }
 
         if (g->note_judged[i]) continue;
-        Rectangle rec = { x - half, y - 12, half * 2, 24 };
-        DrawRectangleRounded(rec, 0.75f, 8, c);
-        Rectangle hi = { rec.x + 4, rec.y + 3, rec.width - 8, 6 };
+        Rectangle rec = { x - half, y - 12 * scl, half * 2, 24 * scl };
+        DrawRectangleRec(rec, c);
+        Rectangle hi = { rec.x + 4 * scl, rec.y + 3 * scl, rec.width - 8 * scl, 6 * scl };
         Color top = c;
         top.r = (unsigned char)(255 - (255 - top.r) * 0.4f);
         top.g = (unsigned char)(255 - (255 - top.g) * 0.4f);
         top.b = (unsigned char)(255 - (255 - top.b) * 0.4f);
         top.a = 190;
-        DrawRectangleRounded(hi, 0.9f, 4, top);
+        DrawRectangleRec(hi, top);
     }
 }
 
@@ -717,7 +864,7 @@ static void draw_fx(const GameState *g)
     }
 }
 
-static void draw_hud(const GameState *g)
+static void draw_hud(GameState *g)
 {
     int w = ui_w(), h = ui_h();
 
@@ -750,12 +897,15 @@ static void draw_hud(const GameState *g)
                    (Vector2){ side.x, side.y + side.height }, 2.0f,
                    (Color){ 150, 110, 255, 60 });
 
-        /* puntuacion + precision */
-        snprintf(buf, sizeof(buf), "%07d", g->score);
-        text_draw(buf, (int)(cx - text_measure(buf, 36) / 2), (int)side.y + 16, 36, RAYWHITE);
+        /* puntuacion + precision (score con count-up suave) */
+        g->score_shown += ((float)g->score - g->score_shown) *
+                          (1.0f - expf(-12.0f * GetFrameTime()));
+        if (g->score - g->score_shown < 1.0f) g->score_shown = (float)g->score;
+        snprintf(buf, sizeof(buf), "%07d", (int)(g->score_shown + 0.5f));
+        text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 36) / 2), (int)side.y + 16, 36, theme_get()->text);
         float acc = g->judged > 0 ? (float)(g->acc_weight / g->judged * 100.0) : 100.0f;
         snprintf(buf, sizeof(buf), "%.2f%%", acc);
-        text_draw(buf, (int)(cx - text_measure(buf, 20) / 2), (int)side.y + 62, 20,
+        text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, 20) / 2), (int)side.y + 62, 20,
                   (Color){ 200, 200, 220, 210 });
 
         /* combo: centro del panel, con pop */
@@ -763,7 +913,7 @@ static void draw_hud(const GameState *g)
             float pop = 1.0f + 0.25f * g->combo_pop;
             snprintf(buf, sizeof(buf), "%d", g->combo);
             int fs = (int)(52 * pop);
-            text_draw(buf, (int)(cx - text_measure(buf, fs) / 2),
+            text_draw_role(TEXT_HUD, buf, (int)(cx - text_measure_role(TEXT_HUD, buf, fs) / 2),
                       (int)side.y + (int)side.height / 2 - fs, fs,
                       (Color){ 255, 255, 255, 215 });
             const char *cl = "COMBO";
@@ -774,18 +924,49 @@ static void draw_hud(const GameState *g)
     } else {
         /* pantalla estrecha: puntuacion arriba a la derecha como antes */
         snprintf(buf, sizeof(buf), "%07d", g->score);
-        text_draw(buf, w - 20 - text_measure(buf, 30), 22, 30, RAYWHITE);
+        text_draw_role(TEXT_HUD, buf, w - 20 - text_measure_role(TEXT_HUD, buf, 30), 22, 30, theme_get()->text);
     }
 
-    /* juicio: cerca de los receptores, centrado en la carretera */
+    /* hito de combo (P5, Guitar Hero): flash de borde dorado al pasar por
+     * multiplos de 50 (el pop grande ya viene de combo_pop >= 1.8) */
+    if (g->combo > 0 && g->combo % 50 == 0 && g->combo_pop > 1.2f) {
+        float a = (g->combo_pop - 1.2f) / 0.8f;
+        Color fc = theme_get()->gold;
+        fc.a = (unsigned char)(90 * a);
+        int th = 3;
+        DrawRectangle(0, 0, w, th, fc);
+        DrawRectangle(0, h - th, w, th, fc);
+        DrawRectangle(0, 0, th, h, fc);
+        DrawRectangle(w - th, 0, th, h, fc);
+    }
+
+    /* juicio: cerca de los receptores, centrado en la carretera; con marca
+     * de precision EARLY/LATE (P1) leida del ultimo delta registrado en
+     * err_hist (sin tocar la logica de golpeo) */
     if (g->judge_timer > 0 && g->last_judg != JUDG_NONE) {
         float a = g->judge_timer / 0.8f;
         Color c = JUDG_COLOR[g->last_judg];
         c.a = (unsigned char)(255 * a);
         int fs = 30;
-        int tw = text_measure(JUDG_NAME[g->last_judg], fs);
-        text_draw(JUDG_NAME[g->last_judg], (int)(hw.x + hw.width / 2) - tw / 2,
+        int tw = text_measure_role(TEXT_DISPLAY, JUDG_NAME[g->last_judg], fs);
+        text_draw_role(TEXT_DISPLAY, JUDG_NAME[g->last_judg], (int)(hw.x + hw.width / 2) - tw / 2,
                   (int)receptor_y() - 150, fs, c);
+        if (g->last_judg == JUDG_GREAT || g->last_judg == JUDG_GOOD) {
+            if (g->err_count > 0) {
+                int idx = (g->err_head - 1 + 24) % 24;
+                float d = g->err_hist[idx];
+                if (fabsf(d) > 0.03f) {
+                    const char *tag = d < 0 ? "EARLY" : "LATE";
+                    int tfs = 15;
+                    int ttw = text_measure_role(TEXT_HUD, tag, tfs);
+                    Color tc = c;
+                    tc.a = (unsigned char)(200 * a);
+                    text_draw_role(TEXT_HUD, tag,
+                                   (int)(hw.x + hw.width / 2) - ttw / 2,
+                                   (int)receptor_y() - 112, tfs, tc);
+                }
+            }
+        }
     }
 
     /* countdown centrado en la carretera */
@@ -796,8 +977,8 @@ static void draw_hud(const GameState *g)
             char nb[8];
             snprintf(nb, sizeof(nb), "%d", n);
             int fs = 80;
-            int tw = text_measure(nb, fs);
-            text_draw(nb, (int)(hw.x + hw.width / 2) - tw / 2, h / 2 - 60, fs, RAYWHITE);
+            int tw = text_measure_role(TEXT_DISPLAY, nb, fs);
+            text_draw_role(TEXT_DISPLAY, nb, (int)(hw.x + hw.width / 2) - tw / 2, h / 2 - 60, fs, theme_get()->text);
         }
     }
 }
@@ -818,8 +999,9 @@ static void draw_error_bar(const GameState *g)
     }
     Color line = { 255, 255, 255, 40 };
     DrawLineEx((Vector2){ cx - half, cy }, (Vector2){ cx + half, cy }, 2.0f, line);
-    DrawLineEx((Vector2){ cx, cy - 7 }, (Vector2){ cx, cy + 7 }, 2.0f,
-               (Color){ 150, 110, 255, 130 });
+    Color tick = theme_get()->accent;
+    tick.a = 130;
+    DrawLineEx((Vector2){ cx, cy - 7 }, (Vector2){ cx, cy + 7 }, 2.0f, tick);
     for (int i = 0; i < g->err_count; i++) {
         int idx = (g->err_head - 1 - i + 24 * 2) % 24;
         float d = g->err_hist[idx];
@@ -835,17 +1017,58 @@ static void draw_error_bar(const GameState *g)
 static void draw_game(GameState *g, float dt)
 {
     (void)dt;
+    /* P10: sacudida sutil al romper combo (solo presentacion; 3px, 0.18 s) */
+    static int   prev_combo = 0;
+    static float shake_t = 0.0f;
+    if (g->combo == 0 && prev_combo > 0) shake_t = 0.18f;
+    if (shake_t > 0.0f) shake_t -= GetFrameTime();
+    prev_combo = g->combo;
+
     draw_background(g);
     if (g->cfg.dim > 0.0f) {
         Color d = { 5, 4, 10, (unsigned char)(200.0f * g->cfg.dim) };
         DrawRectangle(0, 0, ui_w(), ui_h(), d);
     }
-    draw_highway(g->lanes);
-    draw_notes(g);
-    draw_receptors(g);
-    draw_fx(g);
+    if (shake_t > 0.0f) {
+        float k = shake_t / 0.18f;
+        float dx = sinf((0.18f - shake_t) * 90.0f) * 3.0f * k;
+        BeginMode2D((Camera2D){ .offset = { dx, 0.0f },
+                                .target = { 0.0f, 0.0f },
+                                .rotation = 0.0f, .zoom = 1.0f });
+        draw_highway(g->lanes);
+        draw_notes(g);
+        draw_receptors(g);
+        draw_anticipation(g);
+        draw_fx(g);
+        EndMode2D();
+        Color ef = JUDG_COLOR[3];
+        ef.a = (unsigned char)(60 * k);
+        DrawRectangle(0, 0, ui_w(), 3, ef);
+        DrawRectangle(0, ui_h() - 3, ui_w(), 3, ef);
+    } else {
+        draw_highway(g->lanes);
+        draw_notes(g);
+        draw_receptors(g);
+        draw_anticipation(g);
+        draw_fx(g);
+    }
     draw_hud(g);
     draw_error_bar(g);
+
+    /* sonda de rendimiento (solo diagnostico, MUSI_DEBUG=1): fps cada 5 s */
+    {
+        static int   frames = 0;
+        static double t0 = 0;
+        frames++;
+        double now = GetTime();
+        if (t0 == 0) t0 = now;
+        if (now - t0 >= 5.0) {
+            diag_step("fps juego: %.1f (%d frames en %.1fs)",
+                      frames / (now - t0), frames, now - t0);
+            frames = 0;
+            t0 = now;
+        }
+    }
 }
 
 static void draw_pause_overlay(GameState *g)
@@ -853,8 +1076,9 @@ static void draw_pause_overlay(GameState *g)
     int w = ui_w(), h = ui_h();
     DrawRectangle(0, 0, w, h, (Color){ 8, 8, 14, 190 });
     const char *title = "PAUSA";
+    const Theme *th = theme_get();
     int fs = 42;
-    text_draw(title, w / 2 - text_measure(title, fs) / 2, h / 2 - 140, fs, RAYWHITE);
+    text_draw(title, w / 2 - text_measure(title, fs) / 2, h / 2 - 140, fs, th->text);
 
     const char *items[3] = { "Continuar", "Reiniciar", "Salir al menu" };
     int prev_sel = g->pause_sel;
@@ -866,18 +1090,21 @@ static void draw_pause_overlay(GameState *g)
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             g->pause_clicked = i + 1;
         }
-        Color fill = i == g->pause_sel ? (Color){ 150, 110, 255, 70 } : (Color){ 255, 255, 255, 12 };
-        DrawRectangleRounded(br, 0.35f, 10, fill);
-        DrawRectangleRoundedLinesEx(br, 0.35f, 10, i == g->pause_sel ? 2.0f : 1.2f,
-                                    i == g->pause_sel ? (Color){ 150, 110, 255, 255 }
-                                                      : (Color){ 150, 110, 255, 70 });
+        const Theme *th = theme_get();
+        Color fill = i == g->pause_sel ? th->panel_hi : (Color){ 255, 255, 255, 8 };
+        DrawRectangleRec(br, fill);
+        DrawRectangleLinesEx(br, 1.0f, th->border);
+        if (i == g->pause_sel) {
+            DrawRectangleRec((Rectangle){ br.x, br.y, 3, br.height }, th->accent);
+            DrawRectangleLinesEx(br, 1.2f, th->accent);
+        }
         int ifs = 24;
         int tw = text_measure(items[i], ifs);
         text_draw(items[i], w / 2 - tw / 2, (int)(br.y + br.height / 2) - ifs / 2, ifs,
-                  i == g->pause_sel ? RAYWHITE : (Color){ 190, 190, 210, 160 });
+                  i == g->pause_sel ? th->text : th->text_sub);
     }
     if (g->pause_sel != prev_sel) sfx_play(SFX_CLICK, 0.5f);
     const char *hint = "ESC continuar  |  +/- velocidad  |  1/2 offset  |  click o ENTER";
     int hw = text_measure(hint, 15);
-    text_draw(hint, w / 2 - hw / 2, h - 60, 15, (Color){ 170, 170, 200, 140 });
+    text_draw(hint, w / 2 - hw / 2, h - 60, 15, th->text_sub);
 }

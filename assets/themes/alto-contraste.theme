@@ -1,0 +1,23 @@
+# Musi - tema "alto contraste": maxima legibilidad (negro/blanco, carriles
+# con luminancia alta diferenciada por forma y tono).
+bg = #000000
+panel = #101010F5
+panel_hi = #FFFFFF14
+border = #FFFFFF59
+text = #FFFFFF
+text_sub = #B8B8B8
+accent = #FFFFFF
+accent_soft = #FFFFFF59
+gold = #FFD75E
+lane0 = #B49CFF
+lane1 = #9CD2FF
+lane2 = #FFDF8F
+lane3 = #FF9CBC
+lane4 = #9CEBB6
+judg_perfect = #8FFFD8
+judg_great = #8FBCFF
+judg_good = #FFD07A
+judg_miss = #FF8A92
+font_display = assets/orbitron.ttf
+font_hud = assets/fonts/JetBrainsMono-Regular.ttf
+font_ui = assets/fonts/JetBrainsMono-Regular.ttf

@@ -15,6 +15,7 @@ typedef struct {
     float dim;            /* 0..1 oscurecer fondo en el juego */
     int   doubles;        /* 0/1: permitir tabs dobles en el chart */
     int   holds;          /* 0/1: permitir notas sostenidas en el chart */
+    char  theme[40];      /* nombre del tema en assets/themes/ (vacío = sobrio) */
     char  music_dir[512];
 } Config;
 

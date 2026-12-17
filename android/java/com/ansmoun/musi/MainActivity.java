@@ -21,19 +21,14 @@ import java.util.Locale;
  * requestPermissions debe correr en el hilo de UI, y android_main (native
  * app glue) vive en otro hilo. Esta actividad pide el permiso de audio,
  * recoge los crash logs y delega todo lo demas en NativeActivity. */
-public class MainActivity extends NativeActivity {
+public class MainActivity extends NativeActivity implements Thread.UncaughtExceptionHandler {
     private static final String TAG = "musi";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
-            @Override
-            public void uncaughtException(Thread t, Throwable e) {
-                dumpJavaCrash(t, e);
-                if (prev != null) prev.uncaughtException(t, e);
-            }
-        });
+        prevHandler = prev;
+        Thread.setDefaultUncaughtExceptionHandler(this);
 
         publishPendingNativeCrash();
         super.onCreate(savedInstanceState);
@@ -126,11 +121,16 @@ public class MainActivity extends NativeActivity {
         File cache = new File(getFilesDir(), ".cache/musi");
         File[] logs = cache.listFiles();
         if (logs != null) {
-            java.util.Arrays.sort(logs, new java.util.Comparator<File>() {
-                public int compare(File a, File b) {
-                    return Long.compare(b.lastModified(), a.lastModified());
+            /* insercion manual: sin Comparator ni lambda (bug del d8) */
+            for (int i = 1; i < logs.length; i++) {
+                File k = logs[i];
+                int j = i - 1;
+                while (j >= 0 && logs[j].lastModified() < k.lastModified()) {
+                    logs[j + 1] = logs[j];
+                    j--;
                 }
-            });
+                logs[j + 1] = k;
+            }
             int limit = Math.min(2, logs.length);
             for (int i = 0; i < limit; i++) {
                 if (!logs[i].getName().startsWith("startup-")) continue;
@@ -147,6 +147,16 @@ public class MainActivity extends NativeActivity {
                 }
             }
         }
+    }
+
+    /* handler de crash implementado por la propia actividad: las clases
+     * anidadas/anonimas disparan un NPE del d8 de build-tools 34 */
+    private Thread.UncaughtExceptionHandler prevHandler;
+
+    @Override
+    public void uncaughtException(Thread t, Throwable e) {
+        dumpJavaCrash(t, e);
+        if (prevHandler != null) prevHandler.uncaughtException(t, e);
     }
 
     /* Android 10+: escritura en Descargas via MediaStore, sin permisos;

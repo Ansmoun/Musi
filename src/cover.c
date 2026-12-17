@@ -60,13 +60,14 @@ static const uint8_t *mp4_find(const uint8_t *b, size_t len, const char *path)
     const char *dot = strchr(path, '.');
     const uint8_t *child = mp4_child(b, len, path, 0, NULL);
     if (!child) return NULL;
-    size_t clen = len; /* conservador: buscamos dentro de todo el resto */
-    if (dot) {
-        int skip = memcmp(path, "meta", 4) == 0 ? 4 : 0;
-        const char *rest = dot + 1;
-        return mp4_find(child + skip, clen - (size_t)(child - b) - skip, rest);
-    }
-    return child;
+    if (!dot) return child;
+    int skip = memcmp(path, "meta", 4) == 0 ? 4 : 0;
+    /* remaining: bytes reales hasta el fin del buffer; si el salto de meta no
+     * cabe, el underflow daria una longitud enorme y un over-read de heap */
+    size_t remaining = len - (size_t)(child - b);
+    if ((size_t)skip >= remaining) return NULL;
+    const char *rest = dot + 1;
+    return mp4_find(child + skip, remaining - (size_t)skip, rest);
 }
 
 static const uint8_t *m4a_cover(const uint8_t *b, size_t len, size_t *out_len)
